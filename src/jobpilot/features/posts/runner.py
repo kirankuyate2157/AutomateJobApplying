@@ -48,12 +48,17 @@ class PostSummary:
 
 
 def _keyword_last_run(repo: Repository, keyword: str) -> Optional[datetime]:
-    """Return the last run timestamp for a keyword, or None if never run."""
+    """Return the last run timestamp for a keyword, or None if never run.
+
+    Looks at the posts table since every scraped post stores its keyword
+    (query) and first_seen timestamp. This works even for keywords scraped
+    before this resumable logic was added.
+    """
     row = repo.conn.execute(
-        "SELECT last_run FROM search_stats WHERE key=?",
+        "SELECT MAX(first_seen) FROM posts WHERE query=?",
         (keyword,),
     ).fetchone()
-    if row is None:
+    if row is None or row[0] is None:
         return None
     try:
         return datetime.fromisoformat(row[0])
@@ -68,20 +73,6 @@ def _keyword_needs_run(repo: Repository, keyword: str, min_hours: int) -> bool:
         return True
     elapsed = datetime.now() - last
     return elapsed >= timedelta(hours=min_hours)
-
-
-def _record_keyword_run(repo: Repository, keyword: str) -> None:
-    """Record that we ran this keyword now."""
-    now = datetime.now().isoformat()
-    repo.conn.execute(
-        """INSERT INTO search_stats(key, seen, applied, runs, last_run)
-           VALUES(?, 0, 0, 1, ?)
-           ON CONFLICT(key) DO UPDATE SET
-             runs = runs + 1,
-             last_run = excluded.last_run""",
-        (keyword, now),
-    )
-    repo.conn.commit()
 
 
 def run_posts(
@@ -138,8 +129,5 @@ def run_posts(
                     )
         except Exception as exc:  # one bad keyword (browser crash) must not kill the run
             log.warning("keyword %r failed: %s — moving to next keyword", keyword, exc)
-        finally:
-            # Record that we attempted this keyword so we don't retry too soon.
-            _record_keyword_run(repo, keyword)
 
     return out

@@ -9,7 +9,7 @@ Algorithm (one post at a time, content-verified):
   1. Open LinkedIn content-search URL for a keyword
   2. Scroll down, wait for new posts to render
   3. For EACH post container (one by one):
-       a. Click "...see more" to expand truncated text
+       a. Click "...more" to expand truncated text
        b. Read full text + every href
        c. Check hiring intent before yielding — non-hiring posts are skipped
        d. Only YIELD posts that pass the hiring threshold
@@ -20,7 +20,7 @@ Two pass modes:
   * search pass (default) - read each post card inline while scrolling the
     search results. Fast, one page load per keyword.
   * deep pass (`posts.analyze_each_page = true`) - for every hiring post,
-    open the post's own URL and re-read the full page body + comments. Comments
+    open the post's own URL and re-read the full body + comments. Comments
     often carry the real "send CV to..." address the post body truncates.
 
 Analysis (is it a hiring post? which emails/phones/forms?) is NOT done here;
@@ -66,7 +66,7 @@ _SCROLL_POLL_S = 0.5
 
 
 def search_url(keyword: str, date_filter: str) -> str:
-    # LinkedIn expects the filter values wrapped in double quotes
+    """Build LinkedIn content-search URL for `keyword`."""
     return (
         "https://www.linkedin.com/search/results/content/?keywords="
         + quote(keyword)
@@ -116,7 +116,12 @@ class LinkedInPostSource:
         self.ctx, self.driver = ctx, ctx.driver
 
     def _scroll_feed(self, d: Any) -> None:
-        """Scroll LinkedIn's feed container down so lazy-loaded posts render."""
+        """Scroll LinkedIn's feed container down so lazy-loaded posts render.
+
+        Scrolls multiple times in one go to trigger lazy loading, since
+        LinkedIn content search often lazy-loads posts only after scrolling
+        several viewports down.
+        """
         container = None
         try:
             container = d.execute_script(
@@ -126,35 +131,44 @@ class LinkedInPostSource:
                 "|| document.scrollingElement;")
         except WebDriverException:
             container = None
-        if container is not None:
+
+        # Scroll multiple times in one go to trigger lazy loading
+        for _ in range(5):
             try:
-                d.execute_script("arguments[0].scrollTop = arguments[0].scrollHeight;", container)
+                if container is not None:
+                    d.execute_script("arguments[0].scrollTop = arguments[0].scrollHeight;", container)
+                else:
+                    d.execute_script("window.scrollTo(0, document.body.scrollHeight);")
             except WebDriverException:
-                pass
-            else:
-                return
-        # Fallback: scroll the window by one viewport
-        d.execute_script("window.scrollBy(0, window.innerHeight);")
+                try:
+                    d.execute_script("window.scrollTo(0, document.body.scrollHeight);")
+                except WebDriverException:
+                    pass
+            time.sleep(0.8)
 
-    def _is_hiring_signal(self, text: str) -> bool:
-        """Quick check: does this post look like a hiring post?
-
-        Used to skip non-hiring noise before doing full extraction.
-        """
-        if not text:
+    def _click(self, element: Any) -> bool:
+        """Click an element via JavaScript."""
+        try:
+            self.driver.execute_script("arguments[0].click();", element)
+        except (StaleElementReferenceException, WebDriverException):
             return False
-        t = text.lower()
-        signals = [
-            "hiring", "we're hiring", "we are hiring",
-            "send your resume", "send your cv", "share your resume",
-            "apply now", "apply here", "job opening", "openings",
-            "vacancy", "walk-in", "walk in", "immediate joiner",
-            "join our team", "join my team", "dm me", "dm us",
-            "mailto:", "forms.gle", "tally.so",
-            "looking for developer", "looking for engineer",
-            "looking for python", "looking for java",
-        ]
-        return any(sig in t for sig in signals)
+        return True
+
+    def _find_load_more_buttons(self, d: Any) -> list[Any]:
+        """Find 'Load more' buttons on LinkedIn content search page."""
+        buttons: list[Any] = []
+        try:
+            els = d.execute_script(
+                "return Array.from(document.querySelectorAll('button'))"
+                ".filter(b => b.innerText.includes('Load more') ||"
+                "b.getAttribute('aria-label')?.includes('Load more') ||"
+                "b.innerText.includes('Show more') ||"
+                "b.getAttribute('aria-label')?.includes('Show more'))"
+            )
+            buttons = list(els or [])
+        except WebDriverException:
+            pass
+        return buttons
 
     def iter_posts(self, keyword: str) -> Iterator[Post]:
         """Yield hiring posts for `keyword`, one by one.
@@ -244,6 +258,32 @@ class LinkedInPostSource:
                 scroll_no, keyword, before_count, after_count, new_loaded,
             )
 
+            # If no new posts appeared, try clicking "Load more" button
+            if new_loaded == 0:
+                load_more_buttons = self._find_load_more_buttons(d)
+                if load_more_buttons:
+                    log.info(
+                        "scroll %d for %r: found %d 'Load more' buttons, clicking",
+                        scroll_no, keyword, len(load_more_buttons),
+                    )
+                    for btn in load_more_buttons[:3]:  # click up to 3 load more buttons
+                        try:
+                            self._click(btn)
+                            log.debug("clicked 'Load more' button")
+                            pause(2.0, 3.0)
+                        except (StaleElementReferenceException, WebDriverException):  # noqa: PERF203
+                            pass
+                    # Re-scan after clicking Load more
+                    after_count = _wait_for_new_posts(d, after_count)
+                    new_loaded = after_count - before_count
+                    log.debug(
+                        "scroll %d after load more: DOM went %d -> %d containers (%d new)",
+                        scroll_no, keyword, before_count, new_loaded,
+                    )
+                    # Update new_in_round if we got new posts after load more
+                    if new_loaded > 0:
+                        new_in_round = new_loaded
+
             stale_rounds = stale_rounds + 1 if new_in_round == 0 else 0
             if stale_rounds >= 4:
                 log.info(
@@ -254,7 +294,7 @@ class LinkedInPostSource:
             pause(1.5, 2.8)  # let lazy-loaded posts render
 
         log.info(
-            "posts complete for %r: total_seen=%d total_yielded=%d total_skipped=%d",
+            "posts complete for %r: total_scanned=%d total_yielded=%d total_skipped=%d",
             keyword, len(seen), total_yielded, total_skipped,
         )
 
@@ -326,3 +366,23 @@ class LinkedInPostSource:
                 hrefs.append(h)
         hrefs = [h for h in hrefs if "linkedin.com/in/" not in h]
         return Post(post_id="", url=url, text=text, hrefs=hrefs)
+
+    def _is_hiring_signal(self, text: str) -> bool:
+        """Quick check: does this post look like a hiring post?
+
+        Used to skip non-hiring noise before doing full extraction.
+        """
+        if not text:
+            return False
+        t = text.lower()
+        signals = [
+            "hiring", "we're hiring", "we are hiring",
+            "send your resume", "send your cv", "share your resume",
+            "apply now", "apply here", "job opening", "openings",
+            "vacancy", "walk-in", "walk in", "immediate joiner",
+            "join our team", "join my team", "dm me", "dm us",
+            "mailto:", "forms.gle", "tally.so",
+            "looking for developer", "looking for engineer",
+            "looking for python", "looking for java",
+        ]
+        return any(sig in t for sig in signals)

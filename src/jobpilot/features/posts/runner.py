@@ -125,7 +125,9 @@ def run_posts(
                 out.hiring += 1
                 for c in a.contacts(post.text):
                     out.new_contacts += repo.add_contact(
-                        c.kind, c.value, "post", post.post_id, c.context
+                        c.kind, c.value, "post", post.post_id, c.context,
+                        display_name=post.author, company=a.company,
+                        role=", ".join(a.roles), requirements=a.requirements,
                     )
         except Exception as exc:  # one bad keyword (browser crash) must not kill the run
             log.warning("keyword %r failed: %s — moving to next keyword", keyword, exc)

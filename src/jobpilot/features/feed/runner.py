@@ -68,6 +68,8 @@ def run_feed(
         out.hiring += 1
         for c in a.contacts(post.text):
             out.new_contacts += repo.add_contact(
-                c.kind, c.value, "feed", post.post_id, c.context
+                c.kind, c.value, "feed", post.post_id, c.context,
+                display_name=post.author, company=a.company,
+                role=", ".join(a.roles), requirements=a.requirements,
             )
     return out

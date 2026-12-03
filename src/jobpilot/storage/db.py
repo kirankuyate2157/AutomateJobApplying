@@ -12,12 +12,15 @@ version is stored in PRAGMA user_version so upgrades are automatic.
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Iterable
 
 from ..domain.models import Job
+
+log = logging.getLogger(__name__)
 
 MIGRATIONS: list[str] = [
     # ---- v1 -------------------------------------------------------------- #
@@ -136,7 +139,40 @@ MIGRATIONS: list[str] = [
     CREATE INDEX IF NOT EXISTS idx_mail_exported_contacts_run
         ON mail_exported_contacts(export_id);
     """,
-    # ---- v6+ : add new migrations below, never edit the ones above ------- #
+    # ---- v6 : first-class contact metadata (additive; nothing dropped) --- #
+    """
+    ALTER TABLE contacts ADD COLUMN value_key TEXT;
+    ALTER TABLE contacts ADD COLUMN display_name TEXT;
+    ALTER TABLE contacts ADD COLUMN company TEXT;
+    ALTER TABLE contacts ADD COLUMN role TEXT;
+    ALTER TABLE contacts ADD COLUMN requirements TEXT;
+    ALTER TABLE contacts ADD COLUMN last_seen TEXT;
+    ALTER TABLE contacts ADD COLUMN times_seen INTEGER DEFAULT 1;
+
+    CREATE INDEX IF NOT EXISTS idx_contacts_kind ON contacts(kind);
+    CREATE INDEX IF NOT EXISTS idx_contacts_first_seen ON contacts(first_seen);
+    CREATE INDEX IF NOT EXISTS idx_contacts_source ON contacts(source_type, source_id);
+    CREATE INDEX IF NOT EXISTS idx_contacts_value_key ON contacts(value_key);
+
+    -- Backfill from the post/job the contact came from. Existing rows keep
+    -- their original kind/value/source/first_seen; only new columns are set.
+    UPDATE contacts SET
+        value_key = lower(value),
+        last_seen = first_seen,
+        display_name = COALESCE(
+            (SELECT p.author FROM posts p WHERE contacts.source_type='post' AND p.post_id=contacts.source_id),
+            (SELECT j.hr_name FROM jobs j WHERE contacts.source_type='job' AND j.job_id=contacts.source_id), ''),
+        company = COALESCE(
+            (SELECT p.company FROM posts p WHERE contacts.source_type='post' AND p.post_id=contacts.source_id),
+            (SELECT j.company FROM jobs j WHERE contacts.source_type='job' AND j.job_id=contacts.source_id), ''),
+        role = COALESCE(
+            (SELECT p.roles FROM posts p WHERE contacts.source_type='post' AND p.post_id=contacts.source_id),
+            (SELECT j.title FROM jobs j WHERE contacts.source_type='job' AND j.job_id=contacts.source_id), ''),
+        requirements = COALESCE(
+            (SELECT p.requirements FROM posts p WHERE contacts.source_type='post' AND p.post_id=contacts.source_id), '', '')
+    WHERE value_key IS NULL;
+    """,
+    # ---- v7+ : add new migrations below, never edit the ones above ------- #
 ]
 
 # jobs in these states are never reconsidered (dry_run_ok is handled specially)
@@ -154,6 +190,11 @@ def _today() -> str:
     return date.today().isoformat()
 
 
+def _clip_text(value: Any, limit: int = 300) -> str:
+    """Single-line, bounded text for contact metadata columns."""
+    return " ".join(str(value or "").split())[:limit]
+
+
 class Repository:
     def __init__(self, path: str | Path):
         if str(path) != ":memory:":
@@ -168,6 +209,28 @@ class Repository:
         for i, sql in enumerate(MIGRATIONS[version:], start=version + 1):
             self.conn.executescript(sql)
             self.conn.execute(f"PRAGMA user_version = {i}")
+        self.conn.commit()
+        self._ensure_contact_value_index()
+
+    def _ensure_contact_value_index(self) -> None:
+        """Case-insensitive uniqueness, but never break a DB that has variants.
+
+        Adding a UNIQUE constraint normally requires rebuilding the table.
+        An expression index gives the same protection without touching data —
+        if older rows already contain case variants, we skip it and log rather
+        than failing the whole migration.
+        """
+        if self.conn.execute("SELECT 1 FROM sqlite_master WHERE type='index' "
+                             "AND name='uq_contacts_kind_value_key'").fetchone():
+            return
+        clash = self.conn.execute(
+            "SELECT 1 FROM contacts GROUP BY kind, lower(value) HAVING COUNT(*) > 1 LIMIT 1"
+        ).fetchone()
+        if clash:
+            log.warning("case-variant contacts exist; skipped unique value index")
+            return
+        self.conn.execute("CREATE UNIQUE INDEX uq_contacts_kind_value_key "
+                          "ON contacts(kind, lower(value))")
         self.conn.commit()
 
     def close(self) -> None:
@@ -303,12 +366,27 @@ class Repository:
 
     # -------------------------------------------------------------- contacts
     def add_contact(self, kind: str, value: str, source_type: str, source_id: str,
-                    context: str = "") -> bool:
-        """Returns True only for brand-new contacts (UNIQUE(kind,value) dedupes)."""
+                    context: str = "", display_name: str = "", company: str = "",
+                    role: str = "", requirements: str = "") -> bool:
+        """Returns True only for brand-new contacts; repeats refresh their metadata."""
+        now = _now()
+        name, company, role, need = (_clip_text(v) for v in
+                                     (display_name, company, role, requirements))
         cur = self.conn.execute(
-            """INSERT OR IGNORE INTO contacts(kind,value,source_type,source_id,context,first_seen)
-               VALUES(?,?,?,?,?,?)""",
-            (kind, value, source_type, source_id, context[:300], _now()))
+            """INSERT OR IGNORE INTO contacts(kind,value,value_key,source_type,source_id,context,
+                    first_seen,last_seen,times_seen,display_name,company,role,requirements)
+               VALUES(?,?,?,?,?,?,?,?,1,?,?,?,?)""",
+            (kind, value, value.lower(), source_type, source_id, _clip_text(context),
+             now, now, name, company, role, need))
+        if cur.rowcount == 0:
+            self.conn.execute(
+                """UPDATE contacts SET last_seen=?, times_seen=times_seen+1,
+                      display_name=COALESCE(NULLIF(display_name,''), ?),
+                      company=COALESCE(NULLIF(company,''), ?),
+                      role=COALESCE(NULLIF(role,''), ?),
+                      requirements=COALESCE(NULLIF(requirements,''), ?)
+                   WHERE kind=? AND value=?""",
+                (now, name, company, role, need, kind, value))
         self.conn.commit()
         return cur.rowcount > 0
 
@@ -412,7 +490,10 @@ class Repository:
         return self.conn.execute(
             """SELECT c.id, c.value AS email, c.source_type, c.source_id, c.context, c.first_seen,
                       m.status AS mail_status, m.sent_at,
-                      p.author, p.company, p.requirements, p.roles
+                      COALESCE(NULLIF(c.display_name,''), p.author) AS author,
+                      COALESCE(NULLIF(c.company,''), p.company) AS company,
+                      COALESCE(NULLIF(c.requirements,''), p.requirements) AS requirements,
+                      COALESCE(NULLIF(c.role,''), p.roles) AS roles
                FROM contacts c
                LEFT JOIN mail_queue m ON m.to_email = c.value
                LEFT JOIN posts p ON c.source_type='post' AND p.post_id=c.source_id

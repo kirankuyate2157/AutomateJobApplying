@@ -371,10 +371,12 @@ Email,Name,Pronounce,Requirement,Company,Index,Last_Status,Notes,CC,Date_YYYY-MM
 ```
 
 `jobpilot export-mail` writes that format **uniquely** — every email is recorded
-in `mail_exported_contacts`, so a second run in the morning or evening never
-exports the same contact twice. Each run creates a **new** file
-(`dec_04_2026.csv`, then `dec_04_2026_B.csv`, `dec_04_2026_C.csv`, ...) and never
-overwrites an earlier one. Existing `jobpilot export csv/xlsx` is unchanged.
+in `mail_exported_contacts`, and any email already present in an existing
+`mailing/data/*.csv` is skipped too. A second run in the morning or evening
+therefore never exports or re-sends the same contact twice. Each run creates a
+**new** file (`dec_04_2026.csv`, then `dec_04_2026_B.csv`, `dec_04_2026_C.csv`,
+...) and never overwrites an earlier one. The exact path is printed after the
+run. Existing `jobpilot export csv/xlsx` is unchanged.
 
 ```bash
 # dry run: see how many contacts would be exported, write nothing
@@ -386,7 +388,8 @@ overwrites an earlier one. Existing `jobpilot export csv/xlsx` is unchanged.
 # only contacts sent after a given time
 .venv/bin/jobpilot export-mail --since "2026-12-04 09:00"
 
-# only already-sent contacts (SENT rows, so the mailer skips them)
+# only contacts with a SENT row in JobPilot's own mail_queue
+# (note: currently empty because sending is done by the external mailer)
 .venv/bin/jobpilot export-mail --only-sent
 
 # cap the batch, override the output directory, or re-export old contacts
@@ -394,11 +397,14 @@ overwrites an earlier one. Existing `jobpilot export csv/xlsx` is unchanged.
 .venv/bin/jobpilot export-mail --include-exported
 ```
 
-Then feed the file to the mailer directly:
+Then feed the **printed** file path to the mailer directly (its `.env`
+`CSV_PATH` still points at the old file, so use `--csv`):
 
 ```bash
 cd /home/neosoft/myWork/mailing
 python3 application_mail_sender_new3yr.py --csv ./data/dec_04_2026.csv --dry-run --start 1 --count 10
+# when happy, replace --dry-run with the real send:
+python3 application_mail_sender_new3yr.py --csv ./data/dec_04_2026.csv --start 1 --count 60
 ```
 
 ---

@@ -9,7 +9,11 @@ Inspect, then add the new XPath/CSS at the FRONT of the relevant list. Old
 entries can stay as fallbacks. Selectors marked [legacy-proven] come from the
 old bot, which worked against the live site.
 """
-from ..helpers import CLS, CSS, XP
+from __future__ import annotations
+
+from ..helpers import CLS
+from ..helpers import CSS
+from ..helpers import XP
 
 # ------------------------------------------------------------------ jobs list
 JOB_CARDS = [
@@ -32,7 +36,7 @@ JOB_DESCRIPTION = [
     CLS("jobs-description-content__text"),
     CSS("article.jobs-description__container"),
     XP("//div[contains(@class,'jobs-description')]"),
-    XP("//div[contains(@class, 'k4dl5v') and contains(@class, 'k4dlcd')][string-length(normalize-space()) > 200]"),
+    XP("//div[contains(@class,'k4dl5v') and contains(@class, 'k4dlcd')][string-length(normalize-space()) > 200]"),
 ]
 TOP_CARD = [CLS("job-details-jobs-unified-top-card__primary-description-container"),
             CLS("job-details-jobs-unified-top-card__primary-description"),
@@ -50,9 +54,8 @@ EASY_APPLY_BUTTON = [
     XP("//div[contains(@class,'jobs-details')]//button[contains(@aria-label,'Easy Apply') or .//span[contains(normalize-space(),'Easy Apply')]]"),
     # jobs-apply-button class combinations
     XP("//button[contains(@class,'jobs-apply-button')][contains(@aria-label,'Easy') or .//span[contains(normalize-space(),'Easy Apply')]]"),
-    XP(".//button[contains(@aria-label,'Easy Apply')]"),
-    XP(".//button[contains(@class,'jobs-apply-button') and contains(@aria-label,'Easy')]"),   # [legacy-proven]
-    XP("//button[contains(@class,'jobs-apply-button')][.//span[contains(.,'Easy Apply')]]"),
+    XP(".//button[contains(@class,'jobs-apply-button')][contains(@aria-label,'Easy')]"),   # [legacy-proven]
+    XP("//button[contains(@class,'jobs-apply-button')][.//span[contains(normalize-space(),'Easy Apply')]]"),
     # data-test attributes
     XP("//button[contains(@data-test,'apply-button') or contains(@data-test,'easy-apply')]"),
     XP("//button[contains(@data-test,'easy-apply-button')]"),
@@ -155,8 +158,13 @@ def job_apply_buttons(job_id: str, easy_only: bool = False):
 
 def button(*labels: str):
     """Button whose visible text OR aria-label contains one of `labels`."""
-    span_cond = " or ".join(f"normalize-space(.)='{l}' or contains(@aria-label,'{l}')" for l in labels)
-    btn_cond = " or ".join(f"contains(normalize-space(.),'{l}') or contains(@aria-label,'{l}')" for l in labels)
+    span_cond = " or ".join(
+        f"normalize-space(.)='{label}' or contains(@aria-label,'{label}')" for label in labels
+    )
+    btn_cond = " or ".join(
+        f"contains(normalize-space(.),'{label}') or contains(@aria-label,'{label}')"
+        for label in labels
+    )
     return [
         XP(f".//button[.//span[{span_cond}]]"),
         XP(f".//button[{btn_cond}]"),
@@ -188,71 +196,82 @@ DAILY_LIMIT_TEXT = "exceeded the daily application limit"
 SUCCESS_TEXTS = ("application sent", "your application was sent")
 
 # ---------------------------------------------------------------- post search
+# IMPORTANT: the scraper does NOT rely on this list to find posts. `post_patterns.PostDetector`
+# identifies boxes by stable attributes first, then by structure. These CSS
+# entries are only the final fallback. Never put a rotating hash class first —
+# that is what made the scraper report "0 containers" in Dec 2026.
 POST_CONTAINERS = [
-    # current LinkedIn post-search containers: div.ekfayq.ekfkdh matches most posts (Dec 2026)
-    CSS("div.ekfayq.ekfkdr"),
-    # previous hash classes (may still match on some accounts)
-    CSS("div.dr0ayq.dr0kdh"),
-    CSS("div.dr0hiu.dr0hr1.dr0kdh"),
-    # variant with dr0hr1
-    CSS("div.dr0hiu.dr0hr1.dr0kdh"),
-    # section variant
-    CSS("section.dr0hiu.dr0kdh"),
-    # broad: any div carrying an activity URN (covers current + legacy markup)
-    CSS("div[data-urn]"),
-    # semantic article wrapper
-    CSS("article"),
-    # most stable: LinkedIn activity URN attribute (doesn't rotate with CSS hashes)
-    CSS("div[data-urn*='urn:li:activity']"),
-    # generic update-component containers
-    CSS("div[class*='update-components']"),
-    # legacy class (may still match)
+    # stable attributes (LinkedIn keeps these; hashes rotate)
+    CSS("div[data-urn*='urn:li:']"),
+    CSS("div[data-id*='urn:li:']"),
+    CSS("div[data-occludable-update-urn]"),
     CSS("div.feed-shared-update-v2"),
     CSS("li.reusable-search__result-container"),
-    CSS("div.update-components-text"),
+    CSS("div.occludable-update"),
+    CSS("div[class*='update-components']"),
+    CSS("article"),
+    # rotating hash classes - LAST, refresh with scripts/inspect_post_dom.py
+    CSS("div.ifxkfc.ifxazb"),
+    CSS("div.hcbayq.hcbkdh"),
+    CSS("div.dr0ayq.dr0kdh"),
+    CSS("div.dr0hiu.dr0hr1.dr0kdh"),
+    CSS("section.dr0hiu.dr0kdh"),
+    CSS("div.ekfayq.ekfkdr"),
 ]
-POST_TEXT = [CSS(".update-components-text"), CSS(".feed-shared-inline-show-more-text"), CSS("span.break-words")]
-POST_AUTHOR = [CSS(".update-components-actor__title span[aria-hidden='true']"), CSS(".update-components-actor__name")]
-POST_TIME = [CSS(".update-components-actor__sub-description span[aria-hidden='true']"),
-             CSS(".update-components-actor__sub-description")]
-POST_SEE_MORE = [CSS("button.feed-shared-inline-show-more-text__see-more-less-toggle"),
-                 XP(".//button[contains(normalize-space(.),'more') and contains(@class,'see-more')]"),
-                 XP(".//button[normalize-space(.)='…more' or normalize-space(.)='...more']")]
-# LinkedIn content search uses a "Load more" button instead of infinite scroll.
-# Click it when a scroll round surfaces no new posts.
-LOAD_MORE_BUTTON = [
-    XP(".//*[contains(normalize-space(.),'Load more') and (self::button or self::a or @role='button')]"),
+POST_TEXT = [
+    # `dir=auto` is set on every user-written block and survives hash rotation
+    XP(".//*[@dir='auto'][string-length(normalize-space(.))>=30]"),
+    CSS(".update-components-text"),
+    CSS(".feed-shared-inline-show-more-text"),
+    CSS("span.break-words"),
+    CSS("article div[dir='auto']"),
+    CSS(".hcbjq5.hcbjww.hcbjzy.hcbjzx.hcbjzw.hcba29.hcbjq4.hcbf1u.hcbjzr.hcbjzq"),
+]
+POST_AUTHOR = [
+    XP(".//a[contains(@href,'/in/')][string-length(normalize-space(.))>1]"),
+    CSS(".update-components-actor__name"),
+    CSS(".update-components-actor__title span[aria-hidden='true']"),
+]
+POST_TIME = [
+    XP(".//time"),
+    XP(".//*[self::span or self::div][contains(normalize-space(.),'•')][string-length(normalize-space(.))<80]"),
+    CSS(".update-components-actor__sub-description span[aria-hidden='true']"),
+    CSS(".update-components-actor__sub-description"),
+]
+POST_SEE_MORE = [
+    XP(".//button[contains(translate(normalize-space(.),'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz'),'more')]"),
+    CSS("button.feed-shared-inline-show-more-text__see-more-less-toggle"),
+    XP(".//button[contains(normalize-space(.),'…more') or contains(normalize-space(.),'...more')]"),
 ]
 PostLinks = [CSS("a[href]")]
 
-# ---------------------------------------------------------------- feed page
-# LinkedIn main feed (https://www.linkedin.com/feed/) uses infinite scroll.
-# Feed post containers share markup with search results but may have
-# additional wrapper classes on the feed page.
-FEED_CONTAINERS = [
-    # feed post article wrappers
-    CSS("div.feed-shared-update-v2"),
-    CSS("div.dr0ayq.dr0kdh"),
-    CSS("div.dr0hiu.dr0hr1.dr0kdh"),
-    CSS("section.dr0hiu.dr0kdh"),
-    # broad fallbacks
-    CSS("div[data-urn*='urn:li:activity']"),
-    CSS("article"),
-    CSS("div[data-urn]"),
+# LinkedIn content search uses a "Load more" button instead of infinite scroll.
+LOAD_MORE_BUTTON = [
+    XP(".//*[contains(normalize-space(.),'Load more') and (self::button or self::a or @role='button')]"),
+    XP(".//button[contains(normalize-space(.),'Show more')]"),
 ]
-FEED_TEXT = [CSS(".update-components-text"), CSS(".feed-shared-inline-show-more-text"), CSS("span.break-words")]
-FEED_AUTHOR = [CSS(".update-components-actor__title span[aria-hidden='true']"), CSS(".update-components-actor__name")]
-FEED_TIME = [CSS(".update-components-actor__sub-description span[aria-hidden='true']"),
-             CSS(".update-components-actor__sub-description")]
-FEED_SEE_MORE = [CSS("button.feed-shared-inline-show-more-text__see-more-less-toggle"),
-                 XP(".//button[contains(normalize-space(.),'more') and contains(@class,'see-more')]"),
-                 XP(".//button[normalize-space(.)='…more' or normalize-space(.)='...more']")]
-FeedLinks = [CSS("a[href]")]
+
+# The feed page shares the same post markup as content search. The scraper now
+# routes both through PostDetector; these aliases keep the old public names.
+FEED_CONTAINERS = POST_CONTAINERS
+FEED_TEXT = POST_TEXT
+FEED_AUTHOR = POST_AUTHOR
+FEED_TIME = POST_TIME
+FEED_SEE_MORE = POST_SEE_MORE
+FeedLinks = PostLinks
+
+# ---------------------------------------------------------------- single post page
 # When we open a post's own URL (feed/update/...), LinkedIn renders the full
 # post plus comments. Comments often carry the real "send CV to..." email that
 # the post body truncates, so deep per-page analysis is worth one extra load.
-POST_PAGE_TEXT = [CSS("div.update-components-text"), CSS("div.feed-shared-update-v2__content"),
-                  CSS("span.break-words"), CSS("article div[dir='auto']")]
+POST_PAGE_TEXT = [
+    XP("//*[@dir='auto'][string-length(normalize-space(.))>=30]"),
+    CSS(".update-components-text"),
+    CSS("div.feed-shared-update-v2__content"),
+    CSS("span.break-words"),
+    CSS("article div[dir='auto']"),
+    CSS(".hcbjq5.hcbjww.hcbjzy.hcbjzx.hcbjzw.hcba29.hcbjq4.hcbf1u.hcbjzr.hcbjzq"),
+]
 POST_PAGE_COMMENTS = [CSS("div.comments-comments-list"),
                       CSS("div.feed-shared-social-bar__social-counts")]
 POST_COMMENT_ITEM = [CSS("li.comments-comment-item"), CSS("div.comments-comment-entity")]

@@ -13,11 +13,32 @@ Requires the optional extra:  pip install "jobpilot[browser]"
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 
 from ..settings import Settings
 
 log = logging.getLogger(__name__)
+
+
+def _clear_stale_profile_locks(profile_dir: Path) -> None:
+    """Remove Chrome's Singleton* symlinks when no browser holds them.
+
+    After a crash or a forced kill Chrome leaves these behind and the next
+    launch dies with "session not created: Chrome instance exited" (seen on
+    2026-12-03). A live Chrome always has a real SingletonSocket target, so
+    a dangling socket is safe to clean up.
+    """
+    socket = profile_dir / "SingletonSocket"
+    try:
+        if socket.is_symlink() and not Path(os.readlink(socket)).exists():
+            for name in ("SingletonSocket", "SingletonCookie", "SingletonLock"):
+                path = profile_dir / name
+                if path.is_symlink() or path.exists():
+                    path.unlink()
+            log.warning("removed stale Chrome locks in %s", profile_dir)
+    except OSError:  # pragma: no cover - filesystem edge cases
+        pass
 
 
 def make_driver(settings: Settings):
@@ -30,6 +51,7 @@ def make_driver(settings: Settings):
     cfg = settings.browser
     profile_dir = settings.path(cfg.user_data_dir)
     Path(profile_dir).mkdir(parents=True, exist_ok=True)
+    _clear_stale_profile_locks(profile_dir)
 
     opts = Options()
     opts.add_argument(f"--user-data-dir={profile_dir}")

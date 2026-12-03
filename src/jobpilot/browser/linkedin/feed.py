@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import re
 import time
 from typing import Any
 from typing import Iterator
@@ -47,6 +46,9 @@ from ..helpers import pause
 from ..helpers import scroll_into_view
 from ..helpers import text_of
 from . import selectors as S
+from .post_patterns import PostDetector
+from .post_patterns import extract_post_keys
+from .post_patterns import post_text
 from .session import guard
 
 log = logging.getLogger(__name__)
@@ -70,20 +72,18 @@ def _click_seemore_safely(driver: Any, element: Any) -> None:
         pass
 
 
-def _count_containers(d: Any) -> int:
+def _count_containers(d: Any, detector: PostDetector | None = None) -> int:
     """Return how many feed post containers are currently in the DOM."""
-    try:
-        return len(d.find_elements(*S.FEED_CONTAINERS[0]))
-    except WebDriverException:
-        return 0
+    return (detector or PostDetector(d)).count()
 
 
 class LinkedInFeedSource:
     def __init__(self, ctx: AppContext):
         self.ctx, self.driver = ctx, ctx.driver
+        self.detector = PostDetector(self.driver)
 
     def _count_containers(self, d: Any) -> int:
-        return _count_containers(d)
+        return self.detector.count()
 
     def _wait_for_new_posts(self, d: Any, before_count: int) -> int:
         """After scrolling, wait until new post containers appear.
@@ -158,8 +158,13 @@ class LinkedInFeedSource:
         total_skipped = 0
 
         for scroll_no in range(1, cfg.max_scrolls + 1):
-            before_count = _count_containers(d)
-            containers = find_all(d, S.FEED_CONTAINERS)
+            containers = self.detector.find()
+            before_count = len(containers)
+            if scroll_no == 1:
+                log.info(
+                    "feed: detected %d containers via %s strategy",
+                    len(containers), self.detector.last_strategy or "none",
+                )
             new_in_round = 0
             yielded_in_round = 0
             skipped_in_round = 0
@@ -245,17 +250,16 @@ class LinkedInFeedSource:
         for more in find_all(container, S.FEED_SEE_MORE)[:1]:  # expand truncated text
             _click_seemore_safely(d, more)
         text_el = find_first(container, S.FEED_TEXT)
-        text = text_of(text_el) if text_el is not None else text_of(container)
+        fallback_text = text_of(text_el) if text_el is not None else text_of(container)
+        text = post_text(d, container, fallback_text)
         if len(text) < _MIN_TEXT_LEN:
             return None
         hrefs = [a.get_attribute("href") or "" for a in container.find_elements(*S.FeedLinks[0])]
         hrefs = [h for h in hrefs if h.startswith(("mailto:", "http"))]
-        urn = container.get_attribute("data-urn") or ""
-        url = f"https://www.linkedin.com/feed/update/{urn}" if urn.startswith("urn:li:") else ""
-        # stable id: the activity URN if present, else a hash of the text
-        post_id = (
-            re.sub(r"\W+", "_", urn) if urn else hashlib.sha1(text.encode("utf-8")).hexdigest()[:16]
-        )
+        keys = extract_post_keys(d, container)
+        url = keys.url
+        post_id = keys.key or hashlib.sha1(text.encode("utf-8")).hexdigest()[:16]
+        log.debug("feed post key=%s urn=%s hooks=%s", post_id, keys.urn, keys.hooks)
         author_el = find_first(container, S.FEED_AUTHOR)
         time_el = find_first(container, S.FEED_TIME)
         return Post(

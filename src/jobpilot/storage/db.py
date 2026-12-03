@@ -107,12 +107,43 @@ MIGRATIONS: list[str] = [
         last_run TEXT,
         status TEXT NOT NULL DEFAULT 'active');
     """,
-    # ---- v4+ : add new migrations below, never edit the ones above ------- #
+    # ---- v4 : mail-ready CSV export tracking (fresh databases) ----------- #
+    """
+    CREATE TABLE mail_export_runs(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        file_name TEXT NOT NULL,
+        path TEXT NOT NULL,
+        rows INTEGER NOT NULL DEFAULT 0,
+        started_at TEXT, finished_at TEXT);
+    CREATE TABLE mail_exported_contacts(
+        email TEXT PRIMARY KEY,
+        export_id INTEGER NOT NULL,
+        exported_at TEXT);
+    CREATE INDEX idx_mail_exported_contacts_run ON mail_exported_contacts(export_id);
+    """,
+    # ---- v5 : same tables, idempotent (DBs already at v4 from other branches)
+    """
+    CREATE TABLE IF NOT EXISTS mail_export_runs(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        file_name TEXT NOT NULL,
+        path TEXT NOT NULL,
+        rows INTEGER NOT NULL DEFAULT 0,
+        started_at TEXT, finished_at TEXT);
+    CREATE TABLE IF NOT EXISTS mail_exported_contacts(
+        email TEXT PRIMARY KEY,
+        export_id INTEGER NOT NULL,
+        exported_at TEXT);
+    CREATE INDEX IF NOT EXISTS idx_mail_exported_contacts_run
+        ON mail_exported_contacts(export_id);
+    """,
+    # ---- v6+ : add new migrations below, never edit the ones above ------- #
 ]
 
 # jobs in these states are never reconsidered (dry_run_ok is handled specially)
 FINAL_STATUSES = ("applied", "skipped", "external", "failed")
-EXPORTABLE_TABLES = ("jobs", "questions", "posts", "contacts", "mail_queue", "search_stats", "runs", "outreach_contacts", "outreach_messages", "outreach_campaigns")
+EXPORTABLE_TABLES = ("jobs", "questions", "posts", "contacts", "mail_queue", "search_stats", "runs",
+                     "outreach_contacts", "outreach_messages", "outreach_campaigns",
+                     "mail_export_runs", "mail_exported_contacts")
 
 
 def _now() -> str:
@@ -351,6 +382,42 @@ class Repository:
             """SELECT c.value, c.source_type, c.source_id FROM contacts c
                LEFT JOIN mail_queue m ON m.to_email = c.value
                WHERE c.kind='email' AND m.id IS NULL ORDER BY c.id""").fetchall()
+
+    # ------------------------------------------------------- mail CSV exports
+    def start_mail_export(self, file_name: str, path: str) -> int:
+        cur = self.conn.execute(
+            "INSERT INTO mail_export_runs(file_name,path,started_at) VALUES(?,?,?)",
+            (file_name, path, _now()))
+        self.conn.commit()
+        return int(cur.lastrowid)
+
+    def finish_mail_export(self, export_id: int, rows: int) -> None:
+        self.conn.execute(
+            "UPDATE mail_export_runs SET rows=?, finished_at=? WHERE id=?",
+            (rows, _now(), export_id))
+        self.conn.commit()
+
+    def exported_emails(self) -> set[str]:
+        return {r[0].lower() for r in self.conn.execute("SELECT email FROM mail_exported_contacts")}
+
+    def record_mail_exported(self, export_id: int, emails: Iterable[str]) -> None:
+        now = _now()
+        self.conn.executemany(
+            "INSERT OR IGNORE INTO mail_exported_contacts(email,export_id,exported_at) VALUES(?,?,?)",
+            [(e.lower(), export_id, now) for e in emails])
+        self.conn.commit()
+
+    def mail_export_candidates(self) -> list[sqlite3.Row]:
+        """Contacts enriched with their send status and source post, for CSV export."""
+        return self.conn.execute(
+            """SELECT c.id, c.value AS email, c.source_type, c.source_id, c.context, c.first_seen,
+                      m.status AS mail_status, m.sent_at,
+                      p.author, p.company, p.requirements, p.roles
+               FROM contacts c
+               LEFT JOIN mail_queue m ON m.to_email = c.value
+               LEFT JOIN posts p ON c.source_type='post' AND p.post_id=c.source_id
+               WHERE c.kind='email'
+               ORDER BY c.id""").fetchall()
 
     def get_post(self, post_id: str) -> sqlite3.Row | None:
         return self.conn.execute("SELECT * FROM posts WHERE post_id=?", (post_id,)).fetchone()

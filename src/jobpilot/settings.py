@@ -101,6 +101,14 @@ class PostSettings:
 
 
 @dataclass
+class MailExportSettings:
+    """Where/how contacts are exported for the external bulk mail sender."""
+    export_dir: str = "../mailing/data"   # resolved against the project root
+    sent_via: str = "smtp"
+    default_name: str = "HR"
+
+
+@dataclass
 class FeedSettings:
     enabled: bool = True
     max_scrolls: int = 12
@@ -173,6 +181,7 @@ class Settings:
     llm: LLMSettings = field(default_factory=LLMSettings)
     answers: AnswerSettings = field(default_factory=AnswerSettings)
     mail: MailSettings = field(default_factory=MailSettings)
+    mail_export: MailExportSettings = field(default_factory=MailExportSettings)
     posts: PostSettings = field(default_factory=PostSettings)
     feed: FeedSettings = field(default_factory=FeedSettings)
     outreach: OutreachSettings = field(default_factory=OutreachSettings)

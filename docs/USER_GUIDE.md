@@ -361,6 +361,48 @@ data/
 
 ---
 
+## Mail-Ready CSV Export (for the bulk mail sender)
+
+The external mailer (`/home/neosoft/myWork/mailing/application_mail_sender_new3yr.py`)
+reads a CSV with this header:
+
+```
+Email,Name,Pronounce,Requirement,Company,Index,Last_Status,Notes,CC,Date_YYYY-MM-DD,Last_Sent_At,Sent_Via
+```
+
+`jobpilot export-mail` writes that format **uniquely** — every email is recorded
+in `mail_exported_contacts`, so a second run in the morning or evening never
+exports the same contact twice. Each run creates a **new** file
+(`dec_04_2026.csv`, then `dec_04_2026_B.csv`, `dec_04_2026_C.csv`, ...) and never
+overwrites an earlier one. Existing `jobpilot export csv/xlsx` is unchanged.
+
+```bash
+# dry run: see how many contacts would be exported, write nothing
+.venv/bin/jobpilot export-mail --dry-run
+
+# real export into ../mailing/data/ (default)
+.venv/bin/jobpilot export-mail
+
+# only contacts sent after a given time
+.venv/bin/jobpilot export-mail --since "2026-12-04 09:00"
+
+# only already-sent contacts (SENT rows, so the mailer skips them)
+.venv/bin/jobpilot export-mail --only-sent
+
+# cap the batch, override the output directory, or re-export old contacts
+.venv/bin/jobpilot export-mail --limit 60 --dir /some/other/dir
+.venv/bin/jobpilot export-mail --include-exported
+```
+
+Then feed the file to the mailer directly:
+
+```bash
+cd /home/neosoft/myWork/mailing
+python3 application_mail_sender_new3yr.py --csv ./data/dec_04_2026.csv --dry-run --start 1 --count 10
+```
+
+---
+
 ## Exported Files (Latest)
 
 | File | Description |

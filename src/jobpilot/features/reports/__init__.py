@@ -35,6 +35,33 @@ def _export(ctx: AppContext, args: argparse.Namespace) -> int:
     return 0
 
 
+def _export_mail_cfg(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--since", default="", help="only contacts sent/seen at or after this time (e.g. '2026-12-04 09:00')")
+    p.add_argument("--limit", type=int, help="maximum contacts to export")
+    p.add_argument("--dir", default="", help="override the output directory")
+    p.add_argument("--include-exported", action="store_true", help="include contacts exported by earlier runs")
+    p.add_argument("--only-sent", action="store_true", help="only contacts with a sent mail (prevents re-sending)")
+    p.add_argument("--dry-run", action="store_true", help="show what would be written without creating a file")
+
+
+def _export_mail(ctx: AppContext, args: argparse.Namespace) -> int:
+    from ...reporting.mail_export import export_mail_csv
+    from ...reporting.mail_export import normalize_since
+
+    result = export_mail_csv(
+        ctx.repo, ctx.settings, ctx.profile.email,
+        since=normalize_since(args.since) if args.since else "",
+        limit=args.limit,
+        include_exported=args.include_exported,
+        only_sent=args.only_sent,
+        dry_run=args.dry_run,
+        directory=args.dir or None,
+    )
+    verb = "would write" if result.dry_run else "wrote"
+    print(f"{verb} {result.path} ({result.rows} contacts)")
+    return 0
+
+
 def _ui(ctx: AppContext, args: argparse.Namespace) -> int:
     from ...ui.app import create_app           # needs the optional 'ui' extra
     print(f"JobPilot UI on http://127.0.0.1:{args.port}  (Ctrl+C to stop)")
@@ -44,5 +71,8 @@ def _ui(ctx: AppContext, args: argparse.Namespace) -> int:
 
 commands.register("report")(Command("report", "Print today's status report", _report))
 commands.register("export")(Command("export", "Export all data to CSV/Excel", _export, _export_cfg))
+commands.register("export-mail")(Command(
+    "export-mail", "Export unique, mail-ready contacts CSV for the bulk sender",
+    _export_mail, _export_mail_cfg))
 commands.register("ui")(Command("ui", "Start the local dashboard", _ui,
                                 lambda p: p.add_argument("--port", type=int, default=5000)))

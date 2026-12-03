@@ -55,6 +55,9 @@ from . import selectors as S
 from .post_patterns import PostDetector
 from .post_patterns import extract_post_keys
 from .post_patterns import post_text
+from .scrolling import is_seen
+from .scrolling import mark_seen
+from .scrolling import scroll_down_step
 from .session import guard
 
 log = logging.getLogger(__name__)
@@ -110,35 +113,12 @@ class LinkedInPostSource:
         self.ctx, self.driver = ctx, ctx.driver
 
     def _scroll_feed(self, d: Any) -> None:
-        """Scroll LinkedIn's feed container down so lazy-loaded posts render.
+        """Move ONE small step down; never jump to the bottom.
 
-        Scrolls multiple times in one go to trigger lazy loading, since
-        LinkedIn content search often lazy-loads posts only after scrolling
-        several viewports down.
+        LinkedIn only builds posts that enter the viewport. Jumping to
+        scrollHeight skipped every post in the middle of the results.
         """
-        container = None
-        try:
-            container = d.execute_script(
-                "return document.querySelector('div[class*=\"scaffold-finite-scroll__scroll-container\"]') "
-                "|| document.querySelector('div.feed-container') "
-                "|| document.querySelector('div[role=\"feed\"]') "
-                "|| document.scrollingElement;")
-        except WebDriverException:
-            container = None
-
-        # Scroll multiple times in one go to trigger lazy loading
-        for _ in range(5):
-            try:
-                if container is not None:
-                    d.execute_script("arguments[0].scrollTop = arguments[0].scrollHeight;", container)
-                else:
-                    d.execute_script("window.scrollTo(0, document.body.scrollHeight);")
-            except WebDriverException:
-                try:
-                    d.execute_script("window.scrollTo(0, document.body.scrollHeight);")
-                except WebDriverException:
-                    pass
-            time.sleep(0.8)
+        scroll_down_step(d)
 
     def _click(self, element: Any) -> bool:
         """Click an element via JavaScript."""
@@ -199,10 +179,15 @@ class LinkedInPostSource:
             )
 
             for idx, container in enumerate(containers, start=1):
+                # Already-read cards are skipped entirely: reading them would
+                # call scrollIntoView and drag the view back to the top again.
+                if is_seen(container):
+                    continue
                 try:
                     post = self._read_post(container, keyword)
                 except (StaleElementReferenceException, WebDriverException):
                     continue
+                mark_seen(d, container)
                 if not post:
                     continue
                 if post.post_id in seen:

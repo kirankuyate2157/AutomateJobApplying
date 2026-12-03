@@ -49,6 +49,9 @@ from . import selectors as S
 from .post_patterns import PostDetector
 from .post_patterns import extract_post_keys
 from .post_patterns import post_text
+from .scrolling import is_seen
+from .scrolling import mark_seen
+from .scrolling import scroll_down_step
 from .session import guard
 
 log = logging.getLogger(__name__)
@@ -99,25 +102,8 @@ class LinkedInFeedSource:
         return self._count_containers(d)
 
     def _scroll_feed(self, d: Any) -> None:
-        """Scroll LinkedIn's feed container down so lazy-loaded posts render."""
-        container = None
-        try:
-            container = d.execute_script(
-                "return document.querySelector('div[class*=\"scaffold-finite-scroll__scroll-container\"]') "
-                "|| document.querySelector('div.feed-container') "
-                "|| document.querySelector('div[role=\"feed\"]') "
-                "|| document.scrollingElement;")
-        except WebDriverException:
-            container = None
-        if container is not None:
-            try:
-                d.execute_script("arguments[0].scrollTop = arguments[0].scrollHeight;", container)
-            except WebDriverException:
-                pass
-            else:
-                return
-        # Fallback: scroll the window by one viewport
-        d.execute_script("window.scrollBy(0, window.innerHeight);")
+        """Move ONE small step down; never jump to the bottom."""
+        scroll_down_step(d)
 
     def _is_hiring_signal(self, text: str) -> bool:
         """Quick check: does this post look like a hiring post?
@@ -175,10 +161,13 @@ class LinkedInFeedSource:
             )
 
             for idx, container in enumerate(containers, start=1):
+                if is_seen(container):
+                    continue
                 try:
                     post = self._read_post(container, "feed")
                 except (StaleElementReferenceException, WebDriverException):
                     continue
+                mark_seen(d, container)
                 if not post:
                     continue
                 if post.post_id in seen:

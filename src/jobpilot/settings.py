@@ -101,6 +101,14 @@ class PostSettings:
 
 
 @dataclass
+class DatabaseSettings:
+    """Switchable storage: local SQLite by default, optional central Postgres."""
+    backend: str = "sqlite"                  # sqlite | postgres
+    postgres_dsn: str = ""                   # postgresql://user:pass@host:5432/db
+    postgres_dsn_env: str = "DATABASE_URL"   # fallback when postgres_dsn is empty
+
+
+@dataclass
 class MailExportSettings:
     """Where/how contacts are exported for the external bulk mail sender."""
     export_dir: str = "../mailing/data"   # resolved against the project root
@@ -182,6 +190,7 @@ class Settings:
     answers: AnswerSettings = field(default_factory=AnswerSettings)
     mail: MailSettings = field(default_factory=MailSettings)
     mail_export: MailExportSettings = field(default_factory=MailExportSettings)
+    database: DatabaseSettings = field(default_factory=DatabaseSettings)
     posts: PostSettings = field(default_factory=PostSettings)
     feed: FeedSettings = field(default_factory=FeedSettings)
     outreach: OutreachSettings = field(default_factory=OutreachSettings)

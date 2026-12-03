@@ -7,7 +7,7 @@ from pathlib import Path
 from ..logging_setup import setup_logging
 from ..profile.profile import Profile
 from ..settings import Settings, load_env_file
-from ..storage.db import Repository
+from ..storage.db_factory import open_repository
 from .context import AppContext
 
 
@@ -22,4 +22,4 @@ def build_context(args: argparse.Namespace) -> AppContext:
     if getattr(args, "dry_run", False):
         dry_run = True
     settings.apply.dry_run = dry_run
-    return AppContext(settings, profile, Repository(settings.db_path), dry_run=dry_run)
+    return AppContext(settings, profile, open_repository(settings), dry_run=dry_run)

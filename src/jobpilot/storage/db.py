@@ -196,12 +196,16 @@ def _clip_text(value: Any, limit: int = 300) -> str:
 
 
 class Repository:
-    def __init__(self, path: str | Path):
-        if str(path) != ":memory:":
-            Path(path).parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(str(path), check_same_thread=False)
-        self.conn.row_factory = sqlite3.Row
-        self.conn.execute("PRAGMA journal_mode=WAL")   # UI can read while the bot writes
+    def __init__(self, path: str | Path | Any):
+        if hasattr(path, "executescript") and hasattr(path, "execute"):
+            # A PgConnection (or compatible adapter): no filesystem work.
+            self.conn = path
+        else:
+            if str(path) != ":memory:":
+                Path(path).parent.mkdir(parents=True, exist_ok=True)
+            self.conn = sqlite3.connect(str(path), check_same_thread=False)
+            self.conn.row_factory = sqlite3.Row
+            self.conn.execute("PRAGMA journal_mode=WAL")   # UI reads while the bot writes
         self._migrate()
 
     def _migrate(self) -> None:
@@ -498,6 +502,18 @@ class Repository:
                LEFT JOIN mail_queue m ON m.to_email = c.value
                LEFT JOIN posts p ON c.source_type='post' AND p.post_id=c.source_id
                WHERE c.kind='email'
+               ORDER BY c.id""").fetchall()
+
+    def all_contacts_export_rows(self) -> list[sqlite3.Row]:
+        """Every contact kind with its v6 metadata and source URL."""
+        return self.conn.execute(
+            """SELECT c.id, c.kind, c.value, c.display_name, c.company, c.role,
+                      c.requirements, c.source_type, c.source_id, c.context,
+                      c.first_seen, c.last_seen, c.times_seen,
+                      COALESCE(p.url, j.url, '') AS source_url
+               FROM contacts c
+               LEFT JOIN posts p ON c.source_type='post' AND p.post_id=c.source_id
+               LEFT JOIN jobs j ON c.source_type='job' AND j.job_id=c.source_id
                ORDER BY c.id""").fetchall()
 
     def get_post(self, post_id: str) -> sqlite3.Row | None:

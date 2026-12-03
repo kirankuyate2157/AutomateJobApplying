@@ -49,7 +49,10 @@ from . import selectors as S
 log = logging.getLogger(__name__)
 
 # Order matters: most stable first. A failed strategy costs one JS call.
-STRATEGIES = ("attribute", "structural", "semantic", "hashed")
+# "discovered" is the self-healing fallback: it finds today's hash classes at
+# runtime by looking at post-shaped blocks, so a LinkedIn rotation needs no
+# edit to selectors.py.
+STRATEGIES = ("attribute", "structural", "semantic", "hashed", "discovered")
 
 
 # --------------------------------------------------------------------------- #
@@ -184,6 +187,48 @@ return (function (el) {
 })(arguments[0])
 """
 
+# Self-healing fallback: discover hash-like classes that repeat on post-shaped
+# blocks. No class name is hard-coded here — this is what survives the next
+# LinkedIn rotation. Only innermost matches are returned.
+_DISCOVER_JS = r"""
+return (function () {
+  var nodes = Array.from(document.querySelectorAll('div, article, li, section'));
+  var generic = /^(artdeco|update|feed|comments|jobs|reusable|scaffold|container|content|wrapper|button|text|item|list|card|post|profile|actor|image|icon|link|title|body|root|global|nav|main|header|footer|section|active|hidden|visible|break|words|more)/;
+  var counts = {};
+  nodes.forEach(function (el) {
+    var t = ((el.innerText || el.textContent || '') + '').trim();
+    if (t.length < 60) return;
+    var actor = !!el.querySelector("a[href*='/in/'],a[href*='/company/'],a[href*='/feed/update/']");
+    var toggled = Array.from(el.querySelectorAll('button,a')).some(function (b) {
+      var s = (((b.innerText || b.textContent || '') + ' ' +
+               (b.getAttribute('aria-label') || '')) + '').toLowerCase();
+      return s.indexOf('more') >= 0 || s.indexOf('…') >= 0;
+    });
+    var timed = /(•|\b\d+\s*(m|min|h|hr|d|w)\b)/i.test(t.slice(0, 200));
+    if (!actor || !(toggled || timed)) return;
+    [el, el.parentElement].forEach(function (n) {
+      if (!n || typeof n.className !== 'string') return;
+      n.className.split(/\s+/).forEach(function (c) {
+        if (/^[a-z]{4,8}$/.test(c) && !generic.test(c)) counts[c] = (counts[c] || 0) + 1;
+      });
+    });
+  });
+  return Object.keys(counts).filter(function (c) { return counts[c] >= 3; })
+           .sort(function (a, b) { return counts[b] - counts[a]; }).slice(0, 6);
+})()
+"""
+
+_BY_CLASS_JS = r"""
+return (function (classes) {
+  if (!classes || !classes.length) return [];
+  var selector = classes.map(function (c) { return 'div.' + c; }).join(',');
+  var nodes = Array.from(document.querySelectorAll(selector));
+  return nodes.filter(function (el) {
+    return !nodes.some(function (other) { return other !== el && el.contains(other); });
+  }).slice(0, 150);
+})(arguments[0])
+"""
+
 # Diagnostic: which classes/keys exist on the current page? Used to refresh
 # the CSS fallbacks in selectors.py after the next LinkedIn hash rotation.
 _SIGNATURE_JS = r"""
@@ -257,7 +302,7 @@ class PostDetector:
             order.remove(self.preferred)
             order.insert(0, self.preferred)
         for name in order:
-            elements = self._run(name)
+            elements = self._run(name) if name != "discovered" else self._discover()
             if elements:
                 self.preferred = name
                 self.last_strategy = name
@@ -274,6 +319,25 @@ class PostDetector:
         except (WebDriverException, TypeError, AttributeError):
             found = []
         return list(found)
+
+    def _discover(self) -> list[Any]:
+        """Learn the current hash classes from the live DOM and use them now."""
+        try:
+            classes = list(self.driver.execute_script(_DISCOVER_JS) or [])
+        except (WebDriverException, TypeError, AttributeError):
+            return []
+        if not classes:
+            return []
+        try:
+            found = list(self.driver.execute_script(_BY_CLASS_JS, classes[:4]) or [])
+        except (WebDriverException, TypeError, AttributeError):
+            found = []
+        if found:
+            log.warning(
+                "posts: auto-discovered new hash classes %s (%d containers) — "
+                "no selectors.py edit needed", classes[:4], len(found),
+            )
+        return found
 
 
 def extract_post_keys(driver: Any, container: Any) -> PostKeys:

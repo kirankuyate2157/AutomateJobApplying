@@ -62,6 +62,27 @@ def _export_mail(ctx: AppContext, args: argparse.Namespace) -> int:
     return 0
 
 
+def _export_contacts_cfg(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--since", default="", help="only contacts last seen at or after this time")
+    p.add_argument("--kinds", default="", help="comma-separated kinds, e.g. email,phone,link")
+    p.add_argument("--limit", type=int, help="maximum contacts to export")
+    p.add_argument("--dir", default="", help="override the output directory")
+    p.add_argument("--dry-run", action="store_true", help="show what would be written without creating a file")
+
+
+def _export_contacts(ctx: AppContext, args: argparse.Namespace) -> int:
+    from ...reporting.contact_export import export_contacts_csv
+
+    result = export_contacts_csv(
+        ctx.repo, ctx.settings,
+        since=args.since, kinds=args.kinds, limit=args.limit,
+        dry_run=args.dry_run, directory=args.dir or None,
+    )
+    verb = "would write" if result.dry_run else "wrote"
+    print(f"{verb} {result.path} ({result.rows} contacts)")
+    return 0
+
+
 def _ui(ctx: AppContext, args: argparse.Namespace) -> int:
     from ...ui.app import create_app           # needs the optional 'ui' extra
     print(f"JobPilot UI on http://127.0.0.1:{args.port}  (Ctrl+C to stop)")
@@ -74,5 +95,8 @@ commands.register("export")(Command("export", "Export all data to CSV/Excel", _e
 commands.register("export-mail")(Command(
     "export-mail", "Export unique, mail-ready contacts CSV for the bulk sender",
     _export_mail, _export_mail_cfg))
+commands.register("export-contacts")(Command(
+    "export-contacts", "Export all contact kinds with full metadata",
+    _export_contacts, _export_contacts_cfg))
 commands.register("ui")(Command("ui", "Start the local dashboard", _ui,
                                 lambda p: p.add_argument("--port", type=int, default=5000)))

@@ -263,7 +263,54 @@ browser:
   user_data_dir: data/chrome-profile  # Persistent LinkedIn login
   window_size: 1366,900
   page_load_timeout_s: 40
+
+# Storage backend: local SQLite (default) or a central PostgreSQL server.
+database:
+  backend: sqlite                # sqlite | postgres
+  # postgres_dsn: "postgresql://user:pass@host:5432/jobpilot"
+  postgres_dsn_env: DATABASE_URL # used when postgres_dsn is empty
+
+mail_export:
+  export_dir: ../mailing/data    # mail-ready CSV destination
+  sent_via: smtp
+  default_name: HR
 ```
+
+---
+
+## Central Database (multiple machines, PostgreSQL)
+
+By default everything lives in the local `data/jobpilot.db` (SQLite). If you
+run the same code on several machines and want one shared dataset instead of
+several drifting copies, switch to a central PostgreSQL server:
+
+```bash
+# optional extra, once per machine
+.venv/bin/pip install "jobpilot[postgres]"
+```
+
+Put the connection string in `.env` (never in settings.yaml):
+
+```dotenv
+DATABASE_URL=postgresql://user:password@your-host:5432/jobpilot
+```
+
+And switch the backend in `config/settings.yaml`:
+
+```yaml
+database:
+  backend: postgres
+  postgres_dsn_env: DATABASE_URL
+```
+
+All commands then use the shared database. If two machines scrape the same
+post/contact, the existing deduplication (`UNIQUE(kind, value)`, case-insensitive
+value index, `INSERT ... ON CONFLICT`) prevents duplicate rows. No data is
+copied from the local SQLite file — point each machine at the same DSN and
+start fresh, or import once.
+
+To go back to local storage, set `database.backend: sqlite` again. The local
+`data/jobpilot.db` is never modified by the Postgres backend.
 
 ---
 
@@ -323,11 +370,30 @@ data/
 | Daily cap reached | Daily limit hit | Wait until tomorrow or increase `daily_cap_*` in settings |
 | Chrome closes immediately | Profile/login issue | Run with `headless: false` first to manually log in |
 
-### Fixing Broken Selectors
-1. Run with `-v` and check `logs/jobpilot.log`
-2. In Chrome DevTools, inspect the element, copy class/aria attribute
-3. Add at the **front** of the relevant list in `browser/linkedin/selectors.py`
-4. Keep old selectors as fallbacks
+### LinkedIn hash rotations (self-healing)
+Post cards are found by **structure**, stable attributes (URN / `componentkey`),
+and semantic classes before any hash class is tried. If LinkedIn rotates its
+hashes, the scraper normally keeps working without a code change.
+
+If a keyword falls all the way through to the CSS fallbacks, the detector's
+last strategy (`discovered`) reads the live DOM, finds the hash-like class that
+repeats on post-shaped blocks, and uses it **in that same run**. The log line
+looks like:
+
+```
+WARNING posts: auto-discovered new hash classes ['newxyz'] (10 containers) — no selectors.py edit needed
+```
+
+So there is nothing to update manually after a rotation. `scripts/inspect_post_dom.py`
+is still available if you want to see the current classes/keys for debugging:
+
+```bash
+.venv/bin/python scripts/inspect_post_dom.py --keyword "hiring python developer"
+```
+
+If you ever want the discovered class added permanently to the CSS fallback
+list, copy it from the log into the bottom of `POST_CONTAINERS` in
+`browser/linkedin/selectors.py` (optional — not required for scraping).
 
 ---
 
@@ -405,6 +471,28 @@ cd /home/neosoft/myWork/mailing
 python3 application_mail_sender_new3yr.py --csv ./data/dec_04_2026.csv --dry-run --start 1 --count 10
 # when happy, replace --dry-run with the real send:
 python3 application_mail_sender_new3yr.py --csv ./data/dec_04_2026.csv --start 1 --count 60
+```
+
+### Exporting every contact type (phone, links, ATS, LinkedIn jobs, etc.)
+`export-mail` is deliberately email-only because that is all the bulk sender
+can use. For everything else — phones, profile/job links, short links, ATS
+links, LinkedIn jobs — use `export-contacts`. It writes all v6 metadata
+(display name, company, role, requirements, first/last seen, sighting count,
+source URL) to a fresh file in `data/exports/`, and never overwrites an older
+one (`contacts_2026-12-04.csv`, then `_B.csv`, `_C.csv`, ...):
+
+```bash
+# all contacts, all kinds
+.venv/bin/jobpilot export-contacts
+
+# only contacts last seen after a given time
+.venv/bin/jobpilot export-contacts --since "2026-12-03 20:00:00"
+
+# only phones and links
+.venv/bin/jobpilot export-contacts --kinds phone,link
+
+# preview / cap / override destination
+.venv/bin/jobpilot export-contacts --dry-run --limit 500 --dir /other/dir
 ```
 
 ---

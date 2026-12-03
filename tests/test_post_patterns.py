@@ -36,7 +36,7 @@ class DetectorTests(unittest.TestCase):
         # no JS matches anywhere -> CSS fallback in selectors.py still returns []
         self.assertEqual(PostDetector(driver).find(), [])
         modes = [args[0] for _, args in driver.scripts if args]
-        self.assertEqual(modes[:4], ["attribute", "structural", "semantic", "hashed"])
+        self.assertEqual(modes, ["attribute", "structural", "semantic", "hashed"])
 
     def test_remembers_working_strategy(self):
         driver = _ScriptedDriver({"mode": ["el-1", "el-2"]})
@@ -47,6 +47,24 @@ class DetectorTests(unittest.TestCase):
         detector.find()
         modes = [args[0] for _, args in driver.scripts if args]
         self.assertEqual(modes, ["attribute", "attribute"])
+
+    def test_discovers_new_hash_without_hardcoding(self):
+        class _DiscoverDriver:
+            def __init__(self):
+                self.scripts = []
+
+            def execute_script(self, script, *args):
+                self.scripts.append(script)
+                if "counts = {}" in script:
+                    return ["newxyz"]          # a hash family never seen in selectors.py
+                if "querySelectorAll(selector)" in script:
+                    return ["post-1", "post-2"]
+                return []
+
+        driver = _DiscoverDriver()
+        detector = PostDetector(driver)
+        self.assertEqual(detector.find(), ["post-1", "post-2"])
+        self.assertEqual(detector.last_strategy, "discovered")
 
     def test_first_strategy_with_results_wins(self):
         driver = _ScriptedDriver({"mode": ["post"]})

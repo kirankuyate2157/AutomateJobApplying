@@ -104,6 +104,8 @@ class PostSettings:
 class NaukriSettings:
     """Naukri-only configuration (one platform, never mixed into LinkedIn)."""
     enabled: bool = False
+    use_separate_profile: bool = False   # opt-in: data/naukri-profile instead of shared Chrome profile
+    profile_dir: str = "data/naukri-profile"
     keywords: list[str] = field(default_factory=lambda: [
         "software engineer", "full stack developer", "ai engineer", "llm engineer"])
     locations: list[str] = field(default_factory=lambda: ["India", "Remote"])
@@ -118,6 +120,7 @@ class NaukriSettings:
     experience_max: int = 8
     min_score: float = 30.0
     daily_cap: int = 20
+    max_per_company: int = 2     # avoid spamming one recruiter/company
     delay_min_s: float = 3.0
     delay_max_s: float = 8.0
     hard_reject_companies: list[str] = field(default_factory=list)

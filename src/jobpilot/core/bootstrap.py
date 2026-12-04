@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
 
 from ..logging_setup import setup_logging
 from ..profile.profile import Profile
-from ..settings import Settings, load_env_file
+from ..settings import Settings
+from ..settings import load_env_file
 from ..storage.db_factory import open_repository
 from .context import AppContext
 
@@ -22,4 +22,8 @@ def build_context(args: argparse.Namespace) -> AppContext:
     if getattr(args, "dry_run", False):
         dry_run = True
     settings.apply.dry_run = dry_run
+    # Optional per-platform Chrome profile: Naukri can have its own login so a
+    # LinkedIn session change never affects it (and vice versa).
+    if getattr(args, "command", "").startswith("naukri") and settings.naukri.use_separate_profile:
+        settings.browser.user_data_dir = settings.naukri.profile_dir
     return AppContext(settings, profile, open_repository(settings), dry_run=dry_run)

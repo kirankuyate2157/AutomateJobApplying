@@ -71,6 +71,24 @@ def count_applied_today(repo: Repository) -> int:
         "AND substr(applied_at,1,10)=?", (today,)).fetchone()[0]
 
 
+def count_company_today(repo: Repository, company: str) -> int:
+    """Applied or queued jobs for one company today (the 2-per-company cap)."""
+    from datetime import datetime
+    today = datetime.now().strftime("%Y-%m-%d")
+    return repo.conn.execute(
+        f"""SELECT COUNT(*) FROM {TABLE}
+            WHERE lower(company)=? AND status IN ('seen','applied','dry_run_ok')
+              AND substr(first_seen,1,10)=?""", (company.lower(), today)).fetchone()[0]
+
+
+def similar_exists(repo: Repository, title: str, company: str, location: str) -> bool:
+    """Catch the same listing posted by multiple consultancies."""
+    return repo.conn.execute(
+        f"""SELECT 1 FROM {TABLE} WHERE lower(title)=? AND lower(company)=?
+              AND lower(location)=? LIMIT 1""",
+        (title.lower(), company.lower(), location.lower())).fetchone() is not None
+
+
 def recent_by_status(repo: Repository, since: str) -> list[Any]:
     return repo.conn.execute(
         f"""SELECT status, COUNT(*) AS n FROM {TABLE}

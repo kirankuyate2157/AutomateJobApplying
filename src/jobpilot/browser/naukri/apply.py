@@ -51,10 +51,27 @@ class NaukriApplier:
         # Human-like pacing before each application
         pause(cfg.delay_min_s, cfg.delay_max_s)
 
+        main_tab = driver.current_window_handle
+        job_tab = None
         try:
-            driver.get(job.url)
+            # Keep the results tab intact: every job opens in its own tab and
+            # is closed in `finally` (the plan's tab-stack rule).
+            driver.execute_script("window.open(arguments[0], '_blank');", job.url)
+            pause(0.5, 0.9)
+            extra = [h for h in driver.window_handles if h != main_tab]
+            if extra:
+                job_tab = extra[-1]
+                driver.switch_to.window(job_tab)
+            else:                       # popup blocked: fall back to same tab
+                driver.get(job.url)
             pause(2, 3)
             guard(driver)  # pauses for human on captcha/login
+
+            body = self._body_text().lower()
+            if "already applied" in body:
+                return ApplyResult(status="applied", reason="already applied")
+            if any(t in body for t in S.APPLY_LIMIT_TEXT):
+                return ApplyResult(status="daily_limit", reason="Naukri daily limit reached")
 
             # Dry run must never click Apply: some jobs apply in one click.
             # Check for a real Apply button FIRST — job pages contain plenty of
@@ -120,6 +137,18 @@ class NaukriApplier:
                 pass
             log.error("apply failed for %s: %s", job.job_id, exc, exc_info=True)
             return ApplyResult(status="failed", reason=str(exc))
+        finally:
+            if job_tab is not None:
+                try:
+                    if job_tab in driver.window_handles:
+                        driver.close()
+                except Exception:
+                    pass
+                try:
+                    if main_tab in driver.window_handles:
+                        driver.switch_to.window(main_tab)
+                except Exception:
+                    pass
 
     # ---------------------------------------------------------------- internals
     def _handle_modal(self, job: Job, resume_path: str) -> ApplyResult:
@@ -154,19 +183,38 @@ class NaukriApplier:
             self._upload_resume(drawer, resume_path)
 
         pending: list[str] = []
+        asked: set[str] = set()
         for _ in range(12):
             questions = self._questions(drawer)
             if not questions:
                 break
             question = questions[-1]
+            if question in asked:
+                pending.append(question)
+                break                      # same question twice = validation error
+            asked.add(question)
             answer = self._answer(question)
             if answer is None:
                 pending.append(question)
                 break
             inp = find_first(drawer, S.CHAT_INPUT)
             send = find_first(drawer, S.CHAT_SEND)
-            if inp is None or send is None:
-                return ApplyResult(status="failed", reason="chat input/send not found")
+            if inp is None:
+                # Radio / chip / checkbox questions have no text box: click
+                # the option whose visible text matches the saved answer.
+                options = [
+                    el for el in find_all(drawer, S.CHAT_OPTION)
+                    if text_of(el).strip().lower() == answer.strip().lower()
+                ]
+                if options:
+                    driver.execute_script("arguments[0].click();", options[0])
+                    pause(1.0, 1.8)
+                    continue
+                return ApplyResult(status="needs_review",
+                                   reason=f"no input/option for: {question}",
+                                   pending=[question])
+            if send is None:
+                return ApplyResult(status="failed", reason="chat send button not found")
             try:
                 inp.clear()
                 inp.send_keys(answer)

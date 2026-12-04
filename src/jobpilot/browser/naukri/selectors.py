@@ -100,6 +100,10 @@ CHAT_SEND = [CSS("[id^='sendMsg__'] .sendMsg"),
              CSS("div.sendMsg"),
              XP("//div[contains(@class,'sendMsg')][normalize-space(.)='Save']")]
 CHAT_UPLOAD = [CSS("input.chatbot_Uploader"), CSS("input[type='file']")]
+CHAT_OPTION = [CSS("[id*='ChatbotContainer'] button"),
+               CSS(".chatbot_Drawer button"),
+               CSS(".chipMsg"),
+               CSS("label")]
 APPLY_DIRECT_BUTTON = [CSS("button#apply-button"),
                        XP("//button[normalize-space(.)='Apply']"),
                        XP("//button[contains(.,'Apply') and not(contains(.,'Company'))]"),

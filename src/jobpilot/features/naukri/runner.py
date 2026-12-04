@@ -95,9 +95,12 @@ class NaukriRunner:
                 seen += 1
                 summary.seen += 1
                 status = self._handle(job, spec)
-                if status in ("applied", "dry_run_ok"):
+                if status == "applied":
                     done += 1
-                    summary.done += 1
+                    summary.applied += 1
+                elif status == "dry_run_ok":
+                    done += 1
+                    summary.dry_run_ok += 1
                 elif status == "skipped":
                     summary.skipped += 1
                 elif status == "needs_review":
@@ -106,6 +109,9 @@ class NaukriRunner:
                     summary.external += 1
                 elif status == "failed":
                     summary.failed += 1
+                if status == "daily_limit":
+                    summary.stopped = "Naukri daily application limit reached"
+                    break
                 # "known" (already finalized) is not counted
                 if summary.done >= remaining:
                     log.info("daily cap filled")
@@ -119,6 +125,20 @@ class NaukriRunner:
         # Idempotent: never re-process a finalized job (Naukri's own table)
         if nstore.is_final(repo, job.job_id, self.dry_run):
             return "known"
+
+        # Per-card triage before scoring or opening anything else.
+        profile = getattr(self.ctx, "profile", None)
+        avoid = [str(k).lower() for k in getattr(profile, "avoid_keywords", [])]
+        avoid_co = [str(k).lower() for k in getattr(profile, "avoid_companies", [])]
+        if any(k in job.title.lower() for k in avoid) or job.company.lower() in avoid_co:
+            nstore.set_status(repo, job.job_id, "skipped", "avoid list")
+            return "skipped"
+        if cfg.max_per_company and nstore.count_company_today(repo, job.company) >= cfg.max_per_company:
+            nstore.set_status(repo, job.job_id, "skipped", "company cap reached today")
+            return "skipped"
+        if nstore.similar_exists(repo, job.title, job.company, job.location):
+            nstore.set_status(repo, job.job_id, "skipped", "duplicate listing")
+            return "skipped"
 
         score = self.scorer.score(job)
         nstore.upsert(repo, job, spec.key, score=score.total)
@@ -135,6 +155,13 @@ class NaukriRunner:
         nstore.set_status(repo, job.job_id, result.status,
                           result.reason or (result.resume or resume_path),
                           result.external_url)
+        if result.status == "external" and job.description:
+            # Same contact-harvesting path the LinkedIn jobs use.
+            from ...extraction.harvest import harvest_text
+            try:
+                harvest_text(repo, job.description, "naukri_job", job.job_id)
+            except Exception:
+                log.debug("contact harvest failed for %s", job.job_id, exc_info=True)
 
         log.info("%-12s %-40.40s | score %.0f | %s", result.status,
                  f"{job.title} @ {job.company}", score.total, result.reason)

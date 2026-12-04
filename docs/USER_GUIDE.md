@@ -518,12 +518,22 @@ naukri:
   min_score: 30
   salary_floor: 1000000      # 10 LPA (parses "17-30 Lacs PA" on cards)
   daily_cap: 20
+  max_per_company: 2         # at most 2 applied/queued jobs per company per day
   dry_run: true
 ```
 
 Optional login credentials in `.env`: `NAUKRI_EMAIL`, `NAUKRI_PASSWORD`.
 Leave them empty to use the persistent Chrome profile; the command pauses for
-you to finish any OTP/captcha in the visible browser.
+you to finish any OTP/captcha in the visible browser. To keep a dedicated
+Naukri login, set `naukri.use_separate_profile: true` — it then uses
+`data/naukri-profile` instead of the LinkedIn profile.
+
+The results tab is kept open: each job is opened in its own tab and closed in a
+`finally` block, so the next card is always read from the live results page.
+Before opening a job, cards already in the DB, avoid-list matches, duplicate
+listings and the 2-per-company cap are skipped. External company-site jobs are
+recorded with their final URL and their description is passed through the
+shared contact harvester.
 
 ```bash
 # check the session

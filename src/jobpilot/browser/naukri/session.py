@@ -39,15 +39,24 @@ def is_logged_in(driver) -> bool:
 
 
 def needs_human(driver) -> bool:
-    """True on captcha / OTP / security-check pages."""
-    url = driver.current_url
+    """True on captcha / OTP / security-check pages.
+
+    Only strong markers count: a job page can contain the word "verification"
+    in ordinary profile text, which used to pause every run for 300s.
+    """
+    url = driver.current_url.lower()
+    if any(m in url for m in ("captcha", "checkpoint", "challenge", "authwall")):
+        return True
     body = ""
     try:
         body = driver.find_element(By.TAG_NAME, "body").get_attribute("innerText") or ""
     except Exception:
         pass
-    text = (url + " " + body).lower()
-    return any(m in text for m in S.CAPTCHA_MARKERS + S.OTP_MARKERS)
+    low = body.lower()
+    return any(m in low for m in (
+        "captcha", "unusual activity", "enter the code", "one-time password",
+        "one time password", "security check", "verify your account",
+    ))
 
 
 def _blocked(url: str) -> bool:

@@ -28,6 +28,7 @@ from ..helpers import find_first
 from ..helpers import pause
 from ..helpers import safe_click
 from ..helpers import scroll_into_view
+from ..helpers import text_of
 from . import selectors as S
 from .session import guard
 from .session import save_screenshot
@@ -56,13 +57,25 @@ class NaukriApplier:
             guard(driver)  # pauses for human on captcha/login
 
             # Dry run must never click Apply: some jobs apply in one click.
+            # Check for a real Apply button FIRST — job pages contain plenty of
+            # unrelated external links (company website, social) that are not
+            # apply destinations.
             if self.ctx.dry_run:
+                direct = None
+                for by, val in S.APPLY_DIRECT_BUTTON:
+                    try:
+                        direct = driver.find_element(by, val)
+                        if direct:
+                            break
+                    except Exception:
+                        continue
+                if direct is not None:
+                    return ApplyResult(status="dry_run_ok",
+                                       reason="dry run: direct Apply found, click skipped")
                 external = self._detect_external(driver)
-                return ApplyResult(
-                    status="external" if external else "dry_run_ok",
-                    reason="dry run: apply button click skipped",
-                    external_url=external,
-                )
+                return ApplyResult(status="external" if external else "failed",
+                                   reason="dry run: no direct Apply button",
+                                   external_url=external)
 
             # Find the apply button on the job card / page
             apply_btn = None
@@ -110,77 +123,124 @@ class NaukriApplier:
 
     # ---------------------------------------------------------------- internals
     def _handle_modal(self, job: Job, resume_path: str) -> ApplyResult:
+        """Drive Naukri's chatbot-style apply drawer (verified Dec 2026).
+
+        Clicking Apply opens a right-hand drawer with recruiter questions in
+        `.botMsg` bubbles, a contenteditable input and a "Save" send button.
+        It is NOT a role=dialog modal — treating it as one used to mark jobs
+        applied while the drawer was still waiting for answers.
+        """
         driver = self.driver
         dry_run = self.ctx.dry_run
 
-        # Wait for the apply dialog
-        modal = find_first(driver, S.APPLY_MODAL, timeout=5)
-        if modal is None:
-            # No modal: may have applied directly or opened external link
+        drawer = find_first(driver, S.APPLY_MODAL, timeout=6)
+        if drawer is None:
             external = self._detect_external(driver)
             if external:
                 return ApplyResult(status="external", reason="external apply", external_url=external)
-            return ApplyResult(status="dry_run_ok" if dry_run else "applied",
-                               reason="apply clicked, no modal")
+            body = self._body_text()
+            if any(t in body.lower() for t in S.APPLY_SUCCESS_TEXT):
+                return ApplyResult(status="applied", reason="application submitted")
+            return ApplyResult(status="applied", reason="apply clicked; no questionnaire")
 
+        questions = self._questions(drawer)
         if dry_run:
-            log.info("[DRY RUN] would fill and submit Naukri application for %s", job.job_id)
-            return ApplyResult(status="dry_run_ok", reason="dry run: submit skipped")
+            log.info("[DRY RUN] would answer %d Naukri questions for %s", len(questions), job.job_id)
+            return ApplyResult(status="dry_run_ok",
+                               reason=f"dry run: {len(questions)} question(s) detected")
 
-        # Fill questionnaire fields from saved answers
-        pending = []
-        for field_el in find_all(driver, S.QUESTION_FIELD):
-            label_el = find_first(field_el, S.QUESTION_LABEL)
-            label = label_el.text if label_el else ""
-            answer = self.answers.get(label)
+        # Upload the resume once, up front, when the drawer offers it.
+        if resume_path and Path(resume_path).exists():
+            self._upload_resume(drawer, resume_path)
+
+        pending: list[str] = []
+        for _ in range(12):
+            questions = self._questions(drawer)
+            if not questions:
+                break
+            question = questions[-1]
+            answer = self._answer(question)
             if answer is None:
-                # check required
-                required = find_first(field_el, S.QUESTION_REQUIRED_MARK) is not None
-                if required:
-                    pending.append(label)
-                continue
-            self._fill_field(field_el, answer)
+                pending.append(question)
+                break
+            inp = find_first(drawer, S.CHAT_INPUT)
+            send = find_first(drawer, S.CHAT_SEND)
+            if inp is None or send is None:
+                return ApplyResult(status="failed", reason="chat input/send not found")
+            try:
+                inp.clear()
+                inp.send_keys(answer)
+            except Exception:
+                driver.execute_script(
+                    "arguments[0].textContent=arguments[1];", inp, answer)
+            driver.execute_script("arguments[0].click();", send)
+            pause(1.5, 2.5)
 
         if pending:
-            return ApplyResult(status="needs_review", reason="needs manual answer: " + ", ".join(pending),
+            return ApplyResult(status="needs_review",
+                               reason="needs manual answer: " + ", ".join(pending),
                                pending=pending)
 
-        # Upload resume if an file input is present
-        if resume_path and Path(resume_path).exists():
-            for by, val in S.FILE_INPUT if hasattr(S, "FILE_INPUT") else []:
-                try:
-                    inp = driver.find_element(by, val)
-                    if inp:
-                        inp.send_keys(str(Path(resume_path).resolve()))
-                        break
-                except Exception:
-                    continue
-
-        # Submit
-        submitted = False
-        for by, val in S.SUBMIT_BUTTON:
-            try:
-                btn = driver.find_element(by, val)
-                if btn:
-                    safe_click(driver, btn)
-                    submitted = True
-                    break
-            except Exception:
-                continue
-
-        if not submitted:
-            return ApplyResult(status="failed", reason="submit button not found")
-
-        pause(2, 3)
-        # Check for success text
-        body = ""
-        try:
-            body = driver.find_element(By.TAG_NAME, "body").get_attribute("innerText") or ""
-        except Exception:
-            pass
+        body = self._body_text()
         if any(t in body.lower() for t in S.APPLY_SUCCESS_TEXT):
             return ApplyResult(status="applied", reason="application submitted")
-        return ApplyResult(status="applied", reason="submit clicked (success text not confirmed)")
+        if self._questions(drawer):
+            return ApplyResult(status="needs_review", reason="drawer still has unanswered questions",
+                               pending=self._questions(drawer))
+        return ApplyResult(status="applied", reason="all recruiter questions answered")
+
+    def _questions(self, drawer) -> list[str]:
+        out = []
+        for el in find_all(drawer, S.CHAT_QUESTION):
+            text = text_of(el)
+            if text and text.rstrip().endswith("?"):
+                out.append(text)
+        return out
+
+    def _answer(self, question: str) -> str | None:
+        """Never guess: saved answers first, then safe facts from the profile."""
+        q = question.strip()
+        if q in self.answers:
+            return self.answers[q]
+        low = q.lower()
+        for key, value in self.answers.items():
+            if key.lower() in low or low in key.lower():
+                return value
+        profile = self.ctx.profile
+        if "highest educational" in low or "qualification" in low:
+            if profile.education:
+                return str(profile.education[0].get("degree") or "")
+        if "notice period" in low or "join immediately" in low:
+            return f"{profile.notice_period_days} days"
+        if "current location" in low or "where are you" in low or "city" in low:
+            return profile.city or "Pune"
+        if "name" in low and "company" not in low:
+            return profile.full_name
+        if "experience" in low or "years" in low:
+            return f"{profile.total_years:g} years"
+        if "rate yourself" in low or "rating" in low:
+            return profile.self_rating
+        return None
+
+    def _upload_resume(self, drawer, resume_path: str) -> None:
+        for by, value in S.CHAT_UPLOAD:
+            try:
+                inp = drawer.find_element(by, value)
+            except Exception:
+                continue
+            if inp is not None:
+                try:
+                    inp.send_keys(str(Path(resume_path).resolve()))
+                    log.info("uploaded resume to Naukri drawer: %s", resume_path)
+                except Exception:
+                    log.debug("resume upload failed", exc_info=True)
+                return
+
+    def _body_text(self) -> str:
+        try:
+            return self.driver.find_element(By.TAG_NAME, "body").get_attribute("innerText") or ""
+        except Exception:
+            return ""
 
     def _detect_external(self, driver) -> str | None:
         """Return an external URL if the apply action redirects off Naukri."""

@@ -510,11 +510,13 @@ Enable it in `config/settings.yaml` (off by default):
 ```yaml
 naukri:
   enabled: true
-  keywords: ["python developer", "fresher python developer"]
+  keywords: ["software engineer", "full stack developer", "ai engineer", "llm engineer"]
   locations: ["India", "Remote"]
-  freshness_days: 3
-  experience_max: 2
-  min_score: 65
+  target_titles: ["software engineer", "full stack", "ai engineer", "llm engineer"]
+  freshness_days: 2          # only jobs posted in the last 2 days
+  experience_max: 8
+  min_score: 30
+  salary_floor: 1000000      # 10 LPA (parses "17-30 Lacs PA" on cards)
   daily_cap: 20
   dry_run: true
 ```
@@ -544,11 +546,18 @@ you to finish any OTP/captcha in the visible browser.
 .venv/bin/jobpilot naukri-report
 ```
 
-**Safety:** dry run never clicks Apply (some Naukri jobs apply in one click).
-Jobs that redirect to a company site are recorded as `external` and are never
-automated. A required questionnaire answer that is not in
-`config/naukri_answers.json` makes the job `needs_review` — the bot never
-guesses. Add answers as `{"question label": "your answer"}`.
+**How applying works:** clicking Apply opens a right-hand **chatbot drawer**
+(not a dialog). Recruiter questions appear in chat bubbles; the bot reads the
+latest question, types an answer into the contenteditable input and clicks
+"Save" to send it, uploads the configured resume when the drawer offers it,
+and repeats until the application is submitted. Education, notice period,
+location, name, experience and self-rating come from your profile; everything
+else must be in `config/naukri_answers.json`.
+
+**Safety:** dry run never clicks Apply. Jobs that redirect to a company site
+are recorded as `external` and are never automated. An unanswered question
+makes the job `needs_review` — the bot never guesses. Add answers as
+`{"What is your notice period?": "15 days"}`.
 
 Naukri results are included in the normal export as `data/exports/csv/naukri_jobs.csv`.
 

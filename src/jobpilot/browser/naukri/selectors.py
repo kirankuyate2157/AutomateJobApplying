@@ -87,9 +87,19 @@ JOB_CARD_APPLY_BUTTON = [XP(".//button[normalize-space(.)='Apply']"),
 JOB_ID_FROM_URL = [XP(".//a[contains(@href,'/job-listings-') or contains(@href,'/job-listings/')]")]
 
 # ------------------------------------------------------------------ apply flow
-APPLY_MODAL = [XP("//div[@role='dialog']"),
-               CSS("div[role='dialog']"),
+# Naukri's real apply UI is a right-hand chatbot drawer, not a dialog.
+APPLY_MODAL = [CSS("[id*='ChatbotContainer']"),
+               CSS(".chatbot_Drawer"),
+               XP("//div[@role='dialog']"),
                CSS(".apply-modal")]
+CHAT_QUESTION = [CSS(".botMsg.msg"), XP("//li[contains(@class,'botItem')]//span")]
+CHAT_INPUT = [CSS("[contenteditable='true'].textArea"),
+              CSS("[id^='userInput__']"),
+              XP("//*[@contenteditable='true']")]
+CHAT_SEND = [CSS("[id^='sendMsg__'] .sendMsg"),
+             CSS("div.sendMsg"),
+             XP("//div[contains(@class,'sendMsg')][normalize-space(.)='Save']")]
+CHAT_UPLOAD = [CSS("input.chatbot_Uploader"), CSS("input[type='file']")]
 APPLY_DIRECT_BUTTON = [CSS("button#apply-button"),
                        XP("//button[normalize-space(.)='Apply']"),
                        XP("//button[contains(.,'Apply') and not(contains(.,'Company'))]"),

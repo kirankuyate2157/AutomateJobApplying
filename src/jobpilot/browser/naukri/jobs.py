@@ -88,13 +88,19 @@ class NaukriJobSource:
         if not job_id:
             return None
 
-        title = text_of(find_first(card, S.JOB_CARD_TITLE)) or ""
-        company = text_of(find_first(card, S.JOB_CARD_COMPANY)) or ""
-        location = text_of(find_first(card, S.JOB_CARD_LOCATION)) or ""
-        experience = text_of(find_first(card, S.JOB_CARD_EXPERIENCE)) or ""
-        salary = text_of(find_first(card, S.JOB_CARD_SALARY)) or ""
-        posted_text = text_of(find_first(card, S.JOB_CARD_POSTED)) or ""
-        skills = [text_of(el) for el in find_all(card, S.JOB_CARD_SKILLS)]
+        # Optional fields are often absent (e.g. salary "Not Disclosed").
+        # text_of(None) raises, so never call it on a missing element.
+        def field(selectors) -> str:
+            el = find_first(card, selectors)
+            return text_of(el) if el is not None else ""
+
+        title = field(S.JOB_CARD_TITLE)
+        company = field(S.JOB_CARD_COMPANY)
+        location = field(S.JOB_CARD_LOCATION)
+        experience = field(S.JOB_CARD_EXPERIENCE)
+        salary = field(S.JOB_CARD_SALARY)
+        posted_text = field(S.JOB_CARD_POSTED)
+        skills = [text_of(el) for el in find_all(card, S.JOB_CARD_SKILLS) if el is not None]
 
         posted_at = self._parse_posted(posted_text)
 

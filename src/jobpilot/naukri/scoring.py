@@ -112,6 +112,18 @@ class NaukriJobScorer:
         if job.company and job.company.lower() in {c.lower() for c in self.cfg.hard_reject_companies}:
             return f"blacklisted company: {job.company}"
 
+        # Only the platforms/roles we actually target (software/full-stack/AI).
+        if self.cfg.target_titles:
+            title_norm = re.sub(r"[^a-z0-9]+", " ", job.title.lower())
+            if not any(re.sub(r"[^a-z0-9]+", " ", t.lower()) in title_norm
+                       for t in self.cfg.target_titles):
+                return f"title not in target roles: {job.title}"
+
+        # Stated salary below the floor is a hard reject (unknown is allowed).
+        salary = self._extract_salary(job.description)
+        if self.cfg.salary_floor > 0 and salary is not None and salary < self.cfg.salary_floor:
+            return f"salary {salary / 100000:g} LPA below floor {self.cfg.salary_floor / 100000:g}"
+
         # Title blacklist
         for word in self.cfg.hard_reject_titles:
             if _word_present(word, text):
@@ -122,21 +134,23 @@ class NaukriJobScorer:
         if exp_years is not None and exp_years > self.cfg.experience_max:
             return f"requires {exp_years:g}+ years (limit {self.cfg.experience_max})"
 
-        # Posted more than 7 days ago
+        # Freshness window is config-driven (default: 2 days)
         if job.posted_at is not None:
             age_days = (self._now - job.posted_at).total_seconds() / 86400.0
-            if age_days > 7:
-                return f"posted {age_days:.0f} days ago (> 7 days)"
+            limit_days = max(2, self.cfg.freshness_days)
+            if age_days > limit_days:
+                return f"posted {age_days:.0f} days ago (> {limit_days} days)"
 
         return None
 
     # ---------------------------------------------------------------- components
     def _title_points(self, title: str) -> float:
         """20 points: overlap with the user's target roles from profile."""
-        title_tokens = _tokens(title)
+        title_tokens = _tokens(re.sub(r"[^a-z0-9]+", " ", title.lower()))
+        roles = self.cfg.target_titles or self.cfg.keywords
         best = 0.0
-        for role in self.cfg.keywords:   # reuse keywords as role-ish signals
-            role_tokens = _tokens(role)
+        for role in roles:
+            role_tokens = _tokens(re.sub(r"[^a-z0-9]+", " ", role.lower()))
             if role_tokens:
                 best = max(best, len(role_tokens & title_tokens) / len(role_tokens))
         return 20.0 * best
@@ -193,7 +207,11 @@ class NaukriJobScorer:
     def _extract_salary(self, description: str) -> float | None:
         """Best-effort salary extraction (INR per annum). Returns None if unknown."""
         text = description.lower()
-        m = re.search(r"([\d.]+)\s*(?:lpa|lakh|lakhs)", text)
+        # Naukri cards write "17-30 Lacs PA" / "Not Disclosed".
+        m = re.search(r"([\d.]+)\s*-\s*([\d.]+)\s*(?:lacs?\s*pa|lpa|lakhs?)", text)
+        if m:
+            return float(m.group(2)) * 100000.0          # upper end of the band
+        m = re.search(r"([\d.]+)\s*(?:lacs?\s*pa|lpa|lakh|lakhs)", text)
         if m:
             return float(m.group(1)) * 100000.0
         m = re.search(r"([\d,]+)\s*-\s*([\d,]+)\s*per\s*annum", text)

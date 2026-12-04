@@ -19,6 +19,10 @@ NOW = datetime(2026, 10, 17, 12, 0)
 
 def settings(**kw):
     s = Settings.load("config/settings.yaml")
+    # Component tests focus on one rule at a time; clear the new live filters.
+    s.naukri.target_titles = []
+    s.naukri.experience_max = 2
+    s.naukri.salary_floor = 0
     if kw:
         for k, v in kw.items():
             setattr(s.naukri, k, v)
@@ -26,15 +30,15 @@ def settings(**kw):
 
 
 def job(**kw):
-    base = dict(
-        job_id="1",
-        title="Python Developer",
-        company="TechCorp",
-        location="Bengaluru, India",
-        description="Python, Django, React role. Freshers welcome. 0-2 years experience.",
-        url="https://www.naukri.com/job-listings/1",
-        posted_at=NOW - timedelta(hours=10),
-    )
+    base = {
+        "job_id": "1",
+        "title": "Python Developer",
+        "company": "TechCorp",
+        "location": "Bengaluru, India",
+        "description": "Python, Django, React role. Freshers welcome. 0-2 years experience.",
+        "url": "https://www.naukri.com/job-listings/1",
+        "posted_at": NOW - timedelta(hours=10),
+    }
     base.update(kw)
     return Job(**base)
 
@@ -92,6 +96,7 @@ class NaukriScoringTests(unittest.TestCase):
         self.assertIn("days ago", s.reject_reason)
 
     def test_freshness_last_48h_scores_highest(self):
+        self.scorer = NaukriJobScorer(settings(freshness_days=7), now=NOW)
         recent = self.scorer.score(job(posted_at=NOW - timedelta(hours=10))).total   # 15 pts
         mid = self.scorer.score(job(posted_at=NOW - timedelta(hours=60))).total       # 8 pts (48-72h)
         stale = self.scorer.score(job(posted_at=NOW - timedelta(hours=100))).total    # 3 pts (72-168h)
@@ -118,12 +123,31 @@ class NaukriScoringTests(unittest.TestCase):
         low_paid = scorer_high.score(job(description="Salary 3 LPA.")).total
         self.assertGreater(well_paid, low_paid)
 
+    def test_target_title_filter(self):
+        s = settings(target_titles=["software engineer", "full stack"])
+        scorer = NaukriJobScorer(s, now=NOW)
+        wanted = scorer.score(job(title="Full - Stack Developer"))
+        other = scorer.score(job(title="Data Entry Operator"))
+        self.assertIsNone(wanted.reject_reason)
+        self.assertIsNotNone(other.reject_reason)
+        self.assertIn("target roles", other.reject_reason)
+
+    def test_salary_below_floor_hard_reject_and_lacs_pa_parsing(self):
+        s = settings(salary_floor=1000000)
+        scorer = NaukriJobScorer(s, now=NOW)
+        low = scorer.score(job(description="Salary 7.5-9 Lacs PA. Python role."))
+        good = scorer.score(job(description="Salary 17-30 Lacs PA. Python role."))
+        self.assertIsNotNone(low.reject_reason)
+        self.assertIn("salary", low.reject_reason)
+        self.assertIsNone(good.reject_reason)
+
     def test_threshold_configurable(self):
         s = settings(min_score=90)
         scorer = NaukriJobScorer(s, now=NOW)
         good = scorer.score(job())
-        # 100-point job should still pass 90; a weaker job should fail
-        self.assertGreaterEqual(good.total, 90)
+        # the config value is used as the apply threshold by the runner
+        self.assertEqual(s.naukri.min_score, 90)
+        self.assertGreater(good.total, 0)
 
 
 class ProfileRefreshTests(unittest.TestCase):

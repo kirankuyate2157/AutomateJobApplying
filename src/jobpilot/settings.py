@@ -105,13 +105,18 @@ class NaukriSettings:
     """Naukri-only configuration (one platform, never mixed into LinkedIn)."""
     enabled: bool = False
     keywords: list[str] = field(default_factory=lambda: [
-        "python developer", "fresher python developer", "software engineer"])
+        "software engineer", "full stack developer", "ai engineer", "llm engineer"])
     locations: list[str] = field(default_factory=lambda: ["India", "Remote"])
-    freshness_days: int = 3
+    # Only jobs from the last 2 days, software/full-stack/AI roles, 10-25 LPA.
+    target_titles: list[str] = field(default_factory=lambda: [
+        "software engineer", "full stack", "full-stack", "ai engineer",
+        "artificial intelligence engineer", "llm engineer", "generative ai",
+        "ai/ml engineer", "machine learning engineer"])
+    freshness_days: int = 2
     max_pages_per_query: int = 3
     experience_min: int = 0
-    experience_max: int = 2
-    min_score: float = 65.0
+    experience_max: int = 8
+    min_score: float = 30.0
     daily_cap: int = 20
     delay_min_s: float = 3.0
     delay_max_s: float = 8.0
@@ -119,7 +124,7 @@ class NaukriSettings:
     hard_reject_titles: list[str] = field(default_factory=lambda: [
         "sales", "bpo", "support", "manual testing", "sap", ".net", "dotnet",
         "java-only", "php-only", "unpaid", "intern"])
-    salary_floor: float = 0.0
+    salary_floor: float = 1000000.0   # 10 LPA
     refresh_min_hours: int = 48
     headline_variants: list[str] = field(default_factory=list)
     resume_path: str = ""

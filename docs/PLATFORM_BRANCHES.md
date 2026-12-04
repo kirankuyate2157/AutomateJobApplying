@@ -1,83 +1,89 @@
-# Platform automation: branches and code layout
+# Platform automation: branch, testing and code layout
 
-This repository has one **stable core** and one **branch per job platform**.
-That keeps a half-finished Naukri or Indeed scraper from breaking LinkedIn
-scraping, and lets each platform move at its own pace.
+One stable system (`dev`). One **single platform at a time** is built in its own
+branch, fully tested, and then merged into `dev`. LinkedIn is already done —
+other platform code must never be mixed into LinkedIn modules. Shared
+infrastructure (Chrome, DB, settings, answer engine, scoring, exports) is
+reused, not copied.
 
 ## Branches
 
 | Branch | Purpose |
 |---|---|
-| `dev` | Stable core only: LinkedIn scrapers, exports, DB, answer engine, CLI. Always green, always the merge base. |
-| `feature/naukri-apply-automation` | Naukri-only work. |
-| `feature/indeed-apply-automation` | Indeed-only work (when started). |
-| `feature/<platform>-automation` | Any future platform. |
+| `dev` | Stable, green system. Holds LinkedIn plus every platform that has passed testing. |
+| `feature/naukri-apply-automation` | Naukri work; merge into `dev` after complete testing. |
+| `feature/indeed-apply-automation` | Indeed work, started later from the then-current `dev`. |
 
 Rules:
-1. **Always start a platform branch from the latest `dev`**, and pull `dev` into
-   it regularly (`git switch feature/<platform>-... && git merge dev`). That is
-   how core fixes reach every platform without mixing platform code together.
-2. **Never merge one platform branch into another.** They share code only
-   through `dev`.
-3. **Never put platform-specific code in `dev`.** A platform is merged into
-   `dev` only after it has its own tests and a stable run.
-4. Core files (`src/jobpilot/browser/linkedin/**`, `features/jobs`, `features/posts`,
-   `features/feed`, storage, reporting, CLI) are off-limits to platform work
-   unless a change is genuinely reusable — then it goes into `dev` first.
+1. **One platform per branch.** Start from the latest `dev` and merge `dev`
+   into the branch regularly to pick up core fixes.
+2. **Finish and test the whole platform in the branch** — unit tests, dry run,
+   then a small live smoke test. Only after it works end-to-end do we merge
+   that single platform into `dev`.
+3. **Never mix platform code into LinkedIn.** Platform selectors, stages,
+   commands and tables live under their own module, not in
+   `src/jobpilot/browser/linkedin/**`.
+4. **Reuse common infrastructure**: browser driver, DB factory (SQLite /
+   PostgreSQL), settings, profile, answer engine, scorer, exporters, logging.
+   A platform gets its own commands and its own data tables, but the system
+   around them stays the same.
 
 ```bash
-# start a new platform
-git switch dev && git pull origin dev
-git switch -c feature/<platform>-automation
-
-# keep it current with stable core
-git switch feature/<platform>-automation
+# start / refresh a platform branch
+git switch feature/naukri-apply-automation
 git fetch origin && git merge dev
+
+# after full testing, merge the finished platform into dev
+git switch dev && git merge feature/naukri-apply-automation
 ```
 
-## Code layout
+## Shared vs platform-specific
 
-Platform code lives **outside** the core package, in a top-level `platforms/`
-directory. The project root is automatically added to `sys.path`, so these are
-normal importable plugins:
+**Shared (never duplicated):** `browser/driver.py`, `storage/` (SQLite +
+Postgres backend), `settings.py`, `profile/`, `answering/`, `scoring/`,
+`reporting/` exporters, `core/` registry, logging.
+
+**Platform-specific:** one module under `platforms/<name>/` containing its own
+selectors, source/applier, stage, CLI commands, config file, and DB tables.
+
+Data tables are **separate per platform** (`naukri_jobs`,
+`naukri_applications`, later `indeed_jobs`, …) inside the same database. One
+platform's runs can never overwrite another's state. Exports and reporting use
+the shared exporters, with platform datasets added by the platform module.
+
+## Code layout
 
 ```
 platforms/
 ├── __init__.py
 ├── naukri/
-│   ├── __init__.py        # registers the stage + CLI on import
+│   ├── __init__.py        # registers the stage + CLI commands on import
+│   ├── selectors.py       # Naukri-only selectors
 │   ├── source.py          # JobSource: iter_jobs()
 │   ├── applier.py         # Applier: apply()
-│   ├── selectors.py       # Naukri-only selectors (never touch LinkedIn ones)
+│   ├── storage.py         # Naukri-only tables / queries
+│   ├── config.yaml        # Naukri-only settings (loaded by the plugin)
 │   └── tests/
-└── indeed/
-    └── ...                # separate branch
+└── indeed/                # separate branch, later
 ```
 
-Enable only what you want in `config/settings.yaml`:
+Enable a platform in `config/settings.yaml`:
 
 ```yaml
-plugins: [platforms.naukri]        # add platforms.indeed later, in its own branch
+plugins: [platforms.naukri]     # add platforms.indeed later, in its own branch
 pipeline:
   stages: [posts, jobs, naukri, outreach]
 ```
 
-The plugin loader imports each module in isolation: if one platform plugin is
-broken, it is logged and skipped — the built-in stages still load.
+The plugin loader imports each module in isolation: a broken platform plugin is
+logged and skipped, so the built-in LinkedIn stages still load.
 
-## Reuse instead of duplicating
+## Reuse the core ports instead of duplicating
 
-A new job board only needs to implement two ports from
-`src/jobpilot/features/jobs/ports.py`:
+A new job board only needs two implementations:
 
-* `JobSource.iter_jobs(spec) -> Iterator[Job]`
+* `JobSource.iter_jobs(spec) -> Iterator[Job]` — from `features/jobs/ports.py`
 * `Applier.apply(job, resume_path) -> ApplyResult`
 
-Everything else is inherited from the core: scoring, answer engine, daily
-quota/throttle, deduplication, contact harvesting, reporting and the shared
-database (SQLite locally or central PostgreSQL via `database.backend`).
-
-For platforms that have no classic "job cards" (e.g. hiring posts), reuse the
-same pattern as the LinkedIn post/feed scrapers and feed contacts into
-`Repository.add_contact()` — the export commands already handle every contact
-kind.
+Everything else is inherited: scoring, answer engine, daily quota/throttle,
+deduplication, contact harvesting, reporting and the shared database.

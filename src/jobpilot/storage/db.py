@@ -172,14 +172,35 @@ MIGRATIONS: list[str] = [
             (SELECT p.requirements FROM posts p WHERE contacts.source_type='post' AND p.post_id=contacts.source_id), '', '')
     WHERE value_key IS NULL;
     """,
-    # ---- v7+ : add new migrations below, never edit the ones above ------- #
+    # ---- v7 : Naukri-only profile refresh log (separate table) ----------- #
+    """
+    CREATE TABLE IF NOT EXISTS naukri_profile_updates(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        updated_at TEXT,
+        headline TEXT,
+        resume_path TEXT,
+        success INTEGER DEFAULT 1,
+        error TEXT);
+    CREATE INDEX IF NOT EXISTS idx_naukri_profile_updates_at
+        ON naukri_profile_updates(updated_at);
+    """,
+    # ---- v8 : Naukri-only job/attempt table (separate from jobs) --------- #
+    """
+    CREATE TABLE IF NOT EXISTS naukri_jobs(
+        job_id TEXT PRIMARY KEY, title TEXT, company TEXT, location TEXT,
+        url TEXT, description TEXT, score REAL, status TEXT, reason TEXT,
+        external_url TEXT, query TEXT, first_seen TEXT, applied_at TEXT);
+    CREATE INDEX IF NOT EXISTS idx_naukri_jobs_status ON naukri_jobs(status);
+    """,
+    # ---- v9+ : add new migrations below, never edit the ones above ------- #
 ]
 
 # jobs in these states are never reconsidered (dry_run_ok is handled specially)
 FINAL_STATUSES = ("applied", "skipped", "external", "failed")
 EXPORTABLE_TABLES = ("jobs", "questions", "posts", "contacts", "mail_queue", "search_stats", "runs",
                      "outreach_contacts", "outreach_messages", "outreach_campaigns",
-                     "mail_export_runs", "mail_exported_contacts")
+                     "mail_export_runs", "mail_exported_contacts", "naukri_profile_updates",
+                     "naukri_jobs")
 
 
 def _now() -> str:
@@ -515,6 +536,20 @@ class Repository:
                LEFT JOIN posts p ON c.source_type='post' AND p.post_id=c.source_id
                LEFT JOIN jobs j ON c.source_type='job' AND j.job_id=c.source_id
                ORDER BY c.id""").fetchall()
+
+    # ------------------------------------------------------ Naukri profile log
+    def last_profile_update(self) -> sqlite3.Row | None:
+        return self.conn.execute(
+            "SELECT * FROM naukri_profile_updates ORDER BY updated_at DESC, id DESC LIMIT 1"
+        ).fetchone()
+
+    def record_profile_update(self, headline: str, resume_path: str, success: bool,
+                              error: str = "") -> None:
+        self.conn.execute(
+            """INSERT INTO naukri_profile_updates(updated_at,headline,resume_path,success,error)
+               VALUES(?,?,?,?,?)""",
+            (_now(), headline, resume_path, int(bool(success)), error[:300]))
+        self.conn.commit()
 
     def get_post(self, post_id: str) -> sqlite3.Row | None:
         return self.conn.execute("SELECT * FROM posts WHERE post_id=?", (post_id,)).fetchone()

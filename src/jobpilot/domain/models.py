@@ -78,5 +78,7 @@ class ApplyResult:
     status: str                      # applied | dry_run_ok | needs_review | external | failed
     reason: str = ""
     resume: str = ""
+    external_url: str = ""           # set when the site redirects to a company ATS
+    pending: list[str] = field(default_factory=list)  # unanswered questions
     external_url: str = ""
     pending: list[str] = field(default_factory=list)   # unanswered required questions

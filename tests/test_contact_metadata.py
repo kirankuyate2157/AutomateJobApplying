@@ -21,7 +21,7 @@ class ContactMetadataTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_schema_upgraded_with_columns_and_indexes(self):
-        self.assertEqual(self.repo.conn.execute("PRAGMA user_version").fetchone()[0], 6)
+        self.assertGreaterEqual(self.repo.conn.execute("PRAGMA user_version").fetchone()[0], 6)
         cols = {r[1] for r in self.repo.conn.execute("PRAGMA table_info(contacts)")}
         self.assertTrue({"value_key", "display_name", "company", "role",
                          "requirements", "last_seen", "times_seen"} <= cols)

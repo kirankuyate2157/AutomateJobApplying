@@ -47,33 +47,36 @@ Postgres backend), `settings.py`, `profile/`, `answering/`, `scoring/`,
 selectors, source/applier, stage, CLI commands, config file, and DB tables.
 
 Data tables are **separate per platform** (`naukri_jobs`,
-`naukri_applications`, later `indeed_jobs`, …) inside the same database. One
+`naukri_profile_updates`, later `indeed_jobs`, …) inside the same database. One
 platform's runs can never overwrite another's state. Exports and reporting use
 the shared exporters, with platform datasets added by the platform module.
 
 ## Code layout
 
+Platform code lives in its own packages inside `src/jobpilot/`, never in the
+LinkedIn packages:
+
 ```
-platforms/
-├── __init__.py
-├── naukri/
-│   ├── __init__.py        # registers the stage + CLI commands on import
-│   ├── selectors.py       # Naukri-only selectors
-│   ├── source.py          # JobSource: iter_jobs()
-│   ├── applier.py         # Applier: apply()
-│   ├── storage.py         # Naukri-only tables / queries
-│   ├── config.yaml        # Naukri-only settings (loaded by the plugin)
-│   └── tests/
-└── indeed/                # separate branch, later
+src/jobpilot/
+├── browser/naukri/       # selectors.py, session.py, jobs.py, apply.py
+├── features/naukri/      # runner.py, stage.py (CLI commands + pipeline stage)
+└── naukri/               # scoring.py, refresh.py, storage.py (own tables)
 ```
 
-Enable a platform in `config/settings.yaml`:
+Each platform registers its own `stages`/`commands` on import; the module is
+listed in `core/plugins.py` BUILTIN_MODULES (or in `plugins:` in settings). Its
+config lives under its own section in `config/settings.yaml`, and its data in
+its own DB tables (`naukri_jobs`, `naukri_profile_updates`).
 
 ```yaml
-plugins: [platforms.naukri]     # add platforms.indeed later, in its own branch
 pipeline:
-  stages: [posts, jobs, naukri, outreach]
+  stages: [posts, jobs, naukri, outreach]   # add other platforms later
+naukri:
+  enabled: true
 ```
+
+A future platform (e.g. Indeed) is started from `dev` in its own branch with
+the same layout (`browser/indeed/`, `features/indeed/`, `indeed/`).
 
 The plugin loader imports each module in isolation: a broken platform plugin is
 logged and skipped, so the built-in LinkedIn stages still load.

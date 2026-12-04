@@ -101,6 +101,32 @@ class PostSettings:
 
 
 @dataclass
+class NaukriSettings:
+    """Naukri-only configuration (one platform, never mixed into LinkedIn)."""
+    enabled: bool = False
+    keywords: list[str] = field(default_factory=lambda: [
+        "python developer", "fresher python developer", "software engineer"])
+    locations: list[str] = field(default_factory=lambda: ["India", "Remote"])
+    freshness_days: int = 3
+    max_pages_per_query: int = 3
+    experience_min: int = 0
+    experience_max: int = 2
+    min_score: float = 65.0
+    daily_cap: int = 20
+    delay_min_s: float = 3.0
+    delay_max_s: float = 8.0
+    hard_reject_companies: list[str] = field(default_factory=list)
+    hard_reject_titles: list[str] = field(default_factory=lambda: [
+        "sales", "bpo", "support", "manual testing", "sap", ".net", "dotnet",
+        "java-only", "php-only", "unpaid", "intern"])
+    salary_floor: float = 0.0
+    refresh_min_hours: int = 48
+    headline_variants: list[str] = field(default_factory=list)
+    resume_path: str = ""
+    dry_run: bool = True
+
+
+@dataclass
 class DatabaseSettings:
     """Switchable storage: local SQLite by default, optional central Postgres."""
     backend: str = "sqlite"                  # sqlite | postgres
@@ -191,6 +217,7 @@ class Settings:
     mail: MailSettings = field(default_factory=MailSettings)
     mail_export: MailExportSettings = field(default_factory=MailExportSettings)
     database: DatabaseSettings = field(default_factory=DatabaseSettings)
+    naukri: NaukriSettings = field(default_factory=NaukriSettings)
     posts: PostSettings = field(default_factory=PostSettings)
     feed: FeedSettings = field(default_factory=FeedSettings)
     outreach: OutreachSettings = field(default_factory=OutreachSettings)

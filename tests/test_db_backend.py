@@ -35,7 +35,7 @@ class PostgresBackendTests(unittest.TestCase):
         self.repo.close()
 
     def test_repository_api_works_on_postgres(self):
-        self.assertEqual(self.repo.conn.execute("PRAGMA user_version").fetchone()[0], 6)
+        self.assertGreaterEqual(self.repo.conn.execute("PRAGMA user_version").fetchone()[0], 6)
         self.assertTrue(self.repo.add_post("p1", "u", "A", "text", "1d", "q", 1, 8,
                                            ["python"], "Acme", "Python"))
         self.assertTrue(self.repo.add_contact("email", "hr@acme.com", "post", "p1",
@@ -69,7 +69,7 @@ class PostgresBackendTests(unittest.TestCase):
         self.assertIsInstance(open_repository(sqlite_settings), Repository)
         pg_settings = Settings(database=DatabaseSettings(backend="postgres", postgres_dsn=DSN))
         repo = open_repository(pg_settings)
-        self.assertEqual(repo.conn.execute("PRAGMA user_version").fetchone()[0], 6)
+        self.assertGreaterEqual(repo.conn.execute("PRAGMA user_version").fetchone()[0], 6)
         repo.close()
 
 

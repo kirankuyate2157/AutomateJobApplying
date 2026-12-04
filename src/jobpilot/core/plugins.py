@@ -31,6 +31,7 @@ BUILTIN_MODULES = (
     "jobpilot.features.answers",
     "jobpilot.features.reports",
     "jobpilot.features.system",
+    "jobpilot.features.naukri",
 )
 
 

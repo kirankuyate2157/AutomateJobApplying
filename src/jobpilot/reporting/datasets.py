@@ -89,6 +89,12 @@ def build_datasets(repo: Repository) -> dict[str, Dataset]:
                    ROUND(1.0*applied/NULLIF(seen,0), 3) AS apply_rate
             FROM search_stats ORDER BY applied DESC""",
         ),
+        "naukri_jobs": _query(
+            repo,
+            """SELECT job_id, title, company, location, url, score, status, reason,
+                      external_url, query, first_seen, applied_at
+               FROM naukri_jobs ORDER BY first_seen DESC""",
+        ),
         "runs": _query(repo, "SELECT * FROM runs ORDER BY id DESC"),
         "all_jobs": _query(
             repo,

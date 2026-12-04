@@ -497,6 +497,63 @@ one (`contacts_2026-12-04.csv`, then `_B.csv`, `_C.csv`, ...):
 
 ---
 
+## Naukri platform (separate from LinkedIn)
+
+Naukri is a separate platform module: `browser/naukri/`, `features/naukri/`,
+`naukri/`. It reuses the shared Chrome driver, DB connection, scoring and
+exports, but has **its own commands and its own tables**
+(`naukri_jobs`, `naukri_profile_updates`) — it never writes to LinkedIn's
+`jobs` table. See `docs/PLATFORM_BRANCHES.md` for the branch rules.
+
+Enable it in `config/settings.yaml` (off by default):
+
+```yaml
+naukri:
+  enabled: true
+  keywords: ["python developer", "fresher python developer"]
+  locations: ["India", "Remote"]
+  freshness_days: 3
+  experience_max: 2
+  min_score: 65
+  daily_cap: 20
+  dry_run: true
+```
+
+Optional login credentials in `.env`: `NAUKRI_EMAIL`, `NAUKRI_PASSWORD`.
+Leave them empty to use the persistent Chrome profile; the command pauses for
+you to finish any OTP/captcha in the visible browser.
+
+```bash
+# check the session
+.venv/bin/jobpilot naukri-login
+
+# search only (never applies)
+.venv/bin/jobpilot naukri-search --limit 20 --dry-run
+
+# full search -> score -> apply cycle (dry run first!)
+.venv/bin/jobpilot naukri-apply --limit 5 --dry-run
+.venv/bin/jobpilot naukri-apply --limit 5 --live     # only when ready
+
+# one daily cycle: login -> profile refresh (if due) -> search + apply
+.venv/bin/jobpilot naukri-run-daily --dry-run
+
+# profile refresh only (re-upload resume + rotate headline)
+.venv/bin/jobpilot naukri-profile-refresh --dry-run
+
+# counts from the Naukri table
+.venv/bin/jobpilot naukri-report
+```
+
+**Safety:** dry run never clicks Apply (some Naukri jobs apply in one click).
+Jobs that redirect to a company site are recorded as `external` and are never
+automated. A required questionnaire answer that is not in
+`config/naukri_answers.json` makes the job `needs_review` — the bot never
+guesses. Add answers as `{"question label": "your answer"}`.
+
+Naukri results are included in the normal export as `data/exports/csv/naukri_jobs.csv`.
+
+---
+
 ## Exported Files (Latest)
 
 | File | Description |

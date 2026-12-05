@@ -17,3 +17,6 @@ config/settings.yaml
 # --- Runtime output (database, exports, browser profile, logs) ---
 data/
 logs/
+
+# Naukri chatbot answers (personal)
+config/naukri_answers.json

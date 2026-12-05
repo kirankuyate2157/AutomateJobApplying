@@ -128,7 +128,8 @@ SUBMIT_BUTTON = [XP("//button[contains(.,'Submit') or contains(@aria-label,'Subm
 APPLY_SUCCESS_TEXT = [
     "application submitted", "applied successfully", "successfully applied",
     "your application has been sent", "application sent successfully",
-    "thank you for applying", "you have applied", "successfully applied for",
+    "thank you for applying", "thank you for your responses",
+    "you have applied", "successfully applied for",
 ]
 APPLY_LIMIT_TEXT = ["daily limit", "limit exceeded", "maximum applications"]
 

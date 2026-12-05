@@ -37,6 +37,11 @@ def _ctx(dry_run: bool = False):
 
 
 class NaukriApplierTests(unittest.TestCase):
+    def test_preset_answers_are_loaded(self):
+        answers = NaukriApplier(_ctx()).answers
+        self.assertIn("What is your highest educational qualification?", answers)
+        self.assertTrue(any("professional qualification" in k for k in answers))
+
     @patch("jobpilot.browser.naukri.apply.pause")
     @patch("jobpilot.browser.naukri.apply.guard")
     def test_dry_run_never_clicks_apply(self, _guard, _pause):

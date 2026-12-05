@@ -42,7 +42,7 @@ class NaukriJobSource:
             url = self._build_search_url(spec, page)
             d.get(url)
             pause(2, 3)
-            guard(d)
+            guard(d, naukri_cfg.verification_timeout_s)
             if find_first(d, S.JOB_CARDS, timeout=8) is None:
                 log.info("no results on page %d for %r", page + 1, spec.key)
                 return

@@ -132,6 +132,7 @@ class NaukriSettings:
     headline_variants: list[str] = field(default_factory=list)
     resume_path: str = ""
     dry_run: bool = True
+    verification_timeout_s: int = 180  # OTP/captcha human wait per step
 
 
 @dataclass

@@ -214,7 +214,7 @@ class NaukriStage:
         from ...browser.naukri.session import ensure_logged_in
         from ...features.naukri.runner import NaukriRunner
 
-        ensure_logged_in(ctx.driver)
+        ensure_logged_in(ctx.driver, ctx.settings.naukri.verification_timeout_s)
         source = NaukriJobSource(ctx)
         applier = NaukriApplier(ctx)
         runner = NaukriRunner(ctx, source, applier)

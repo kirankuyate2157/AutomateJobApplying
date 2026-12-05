@@ -488,6 +488,12 @@ one (`contacts_2026-12-04.csv`, then `_B.csv`, `_C.csv`, ...):
 # only contacts last seen after a given time
 .venv/bin/jobpilot export-contacts --since "2026-12-03 20:00:00"
 
+# ONLY brand-new contacts first seen today (no re-sightings of older ones),
+# deduplicated by kind+value. `--since` overrides the default (today).
+.venv/bin/jobpilot export-contacts --fresh-only --dry-run
+.venv/bin/jobpilot export-contacts --fresh-only                 # today
+.venv/bin/jobpilot export-contacts --fresh-only --since "2026-12-05 07:00"
+
 # only phones and links
 .venv/bin/jobpilot export-contacts --kinds phone,link
 
@@ -563,6 +569,13 @@ latest question, types an answer into the contenteditable input and clicks
 and repeats until the application is submitted. Education, notice period,
 location, name, experience and self-rating come from your profile; everything
 else must be in `config/naukri_answers.json`.
+
+Copy `config/naukri_answers.example.json` to `config/naukri_answers.json` and
+edit it — that is the preset question bank for the bot (it is gitignored). The
+bot also answers education, notice period, location, name, experience and
+rating from your profile. If Naukri shows a captcha/OTP wall, the run pauses up
+to `verification_timeout_s` (default 180s) for you to solve it in the browser,
+then stops cleanly rather than continuing blindly.
 
 **Safety:** dry run never clicks Apply. Jobs that redirect to a company site
 are recorded as `external` and are never automated. An unanswered question

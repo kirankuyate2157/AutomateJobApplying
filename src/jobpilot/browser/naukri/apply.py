@@ -65,7 +65,7 @@ class NaukriApplier:
             else:                       # popup blocked: fall back to same tab
                 driver.get(job.url)
             pause(2, 3)
-            guard(driver)  # pauses for human on captcha/login
+            guard(driver, cfg.verification_timeout_s)  # pauses for human on captcha/login
 
             body = self._body_text().lower()
             if "already applied" in body:
@@ -121,7 +121,7 @@ class NaukriApplier:
             scroll_into_view(driver, apply_btn)
             safe_click(driver, apply_btn)
             pause(2, 3)
-            guard(driver)
+            guard(driver, cfg.verification_timeout_s)
 
             # Handle the apply modal / questionnaire
             return self._handle_modal(job, resume_path)
@@ -170,7 +170,11 @@ class NaukriApplier:
             body = self._body_text()
             if any(t in body.lower() for t in S.APPLY_SUCCESS_TEXT):
                 return ApplyResult(status="applied", reason="application submitted")
-            return ApplyResult(status="applied", reason="apply clicked; no questionnaire")
+            # No drawer and no success text: do NOT claim success. The click
+            # may have opened a popup, an external site or simply done nothing.
+            return ApplyResult(status="needs_review",
+                               reason="apply clicked but no drawer/success confirmation",
+                               pending=["confirm application"])
 
         questions = self._questions(drawer)
         if dry_run:
@@ -238,11 +242,22 @@ class NaukriApplier:
         return ApplyResult(status="applied", reason="all recruiter questions answered")
 
     def _questions(self, drawer) -> list[str]:
+        """Latest recruiter questions in the drawer (greeting excluded).
+
+        Naukri does not always end prompts with '?' (chips like 'Select your
+        experience' are common), so any substantive bot bubble counts.
+        """
         out = []
         for el in find_all(drawer, S.CHAT_QUESTION):
-            text = text_of(el)
-            if text and text.rstrip().endswith("?"):
-                out.append(text)
+            text = text_of(el).strip()
+            if not text or "thank you for showing interest" in text.lower():
+                continue
+            low = text.lower()
+            if low.startswith("hi ") or "thank you for your responses" in low:
+                continue
+            if any(t in low for t in S.APPLY_SUCCESS_TEXT):
+                continue
+            out.append(text)
         return out
 
     def _answer(self, question: str) -> str | None:
@@ -331,8 +346,13 @@ class NaukriApplier:
         Format: {"What is your notice period?": "15", ...}
         Populate this manually; the module never guesses.
         """
-        path = Path("config/naukri_answers.json")
+        root = getattr(getattr(self, "ctx", None), "settings", None)
+        root = getattr(root, "root", None)
+        path = Path(root) / "config" / "naukri_answers.json" if root else Path("config/naukri_answers.json")
         if not path.exists():
+            example = (Path(root) / "config" / "naukri_answers.example.json") if root else None
+            if example and example.exists():
+                log.warning("no config/naukri_answers.json — copy %s to it", example)
             return {}
         try:
             data = json.loads(path.read_text(encoding="utf-8"))

@@ -59,12 +59,15 @@ class NaukriRunner:
         self.sleep = sleep
         self.rng = rng or random.Random()
         self.cfg = self.settings.naukri
+        self.max_new: int | None = None   # --limit: cap NEW applies, not the daily cap
         nstore.ensure_table(self.repo)
 
     def run(self, keywords: Iterator[str] | None = None) -> RunSummary:
         cfg = self.cfg
         summary = RunSummary()
         remaining = cfg.daily_cap - nstore.count_applied_today(self.repo)
+        if self.max_new:
+            remaining = min(remaining, self.max_new)
         if remaining <= 0:
             summary.stopped = f"daily cap {cfg.daily_cap} already met today"
             return summary

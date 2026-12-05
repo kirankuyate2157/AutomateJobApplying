@@ -125,7 +125,11 @@ NEXT_BUTTON = [XP("//button[contains(.,'Next') or contains(@aria-label,'Next')]"
                XP("//input[@type='submit' and contains(@value,'Next')]")]
 SUBMIT_BUTTON = [XP("//button[contains(.,'Submit') or contains(@aria-label,'Submit')]"),
                  XP("//input[@type='submit' and contains(@value,'Submit')]")]
-APPLY_SUCCESS_TEXT = ["application submitted", "applied successfully", "successfully applied"]
+APPLY_SUCCESS_TEXT = [
+    "application submitted", "applied successfully", "successfully applied",
+    "your application has been sent", "application sent successfully",
+    "thank you for applying", "you have applied", "successfully applied for",
+]
 APPLY_LIMIT_TEXT = ["daily limit", "limit exceeded", "maximum applications"]
 
 # ------------------------------------------------------------------ helpers

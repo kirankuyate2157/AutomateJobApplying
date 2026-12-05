@@ -130,7 +130,7 @@ def _run_apply(ctx: AppContext, args: argparse.Namespace) -> int:
     applier = NaukriApplier(ctx)
     runner = NaukriRunner(ctx, source, applier)
     if args.limit:
-        runner.cfg.daily_cap = args.limit
+        runner.max_new = args.limit
     s = runner.run()
     print(result_summary(s))
     return 0
@@ -169,7 +169,7 @@ def _run_run_daily(ctx: AppContext, args: argparse.Namespace) -> int:
     applier = NaukriApplier(ctx)
     runner = NaukriRunner(ctx, source, applier)
     if args.limit:
-        runner.cfg.daily_cap = args.limit
+        runner.max_new = args.limit
     s = runner.run()
     print(result_summary(s))
     return 0

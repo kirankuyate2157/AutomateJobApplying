@@ -229,9 +229,9 @@ class NaukriApplier:
                                reason="needs manual answer: " + ", ".join(pending),
                                pending=pending)
 
-        body = self._body_text()
-        if any(t in body.lower() for t in S.APPLY_SUCCESS_TEXT):
-            return ApplyResult(status="applied", reason="application submitted")
+        body = (self._body_text() + " " + text_of(drawer)).lower()
+        if any(t in body for t in S.APPLY_SUCCESS_TEXT):
+            return ApplyResult(status="applied", reason="application submitted (confirmed)")
         if self._questions(drawer):
             return ApplyResult(status="needs_review", reason="drawer still has unanswered questions",
                                pending=self._questions(drawer))

@@ -573,7 +573,8 @@ else must be in `config/naukri_answers.json`.
 Copy `config/naukri_answers.example.json` to `config/naukri_answers.json` and
 edit it — that is the preset question bank for the bot (it is gitignored). The
 bot also answers education, notice period, location, name, experience and
-rating from your profile. If Naukri shows a captcha/OTP wall, the run pauses up
+rating from your profile, then falls back to the shared answer engine (and
+therefore the Coarena LLM) for anything not in the bank. If Naukri shows a captcha/OTP wall, the run pauses up
 to `verification_timeout_s` (default 180s) for you to solve it in the browser,
 then stops cleanly rather than continuing blindly.
 

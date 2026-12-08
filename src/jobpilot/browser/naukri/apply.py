@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from pathlib import Path
 
 from selenium.webdriver.common.by import By
@@ -197,22 +198,28 @@ class NaukriApplier:
                 pending.append(question)
                 break                      # same question twice = validation error
             asked.add(question)
-            answer = self._answer(question)
+            answer = self._answer(question, job)
             if answer is None:
                 pending.append(question)
                 break
             inp = find_first(drawer, S.CHAT_INPUT)
             send = find_first(drawer, S.CHAT_SEND)
             if inp is None:
-                # Radio / chip / checkbox questions have no text box: click
-                # the option whose visible text matches the saved answer.
-                options = [
-                    el for el in find_all(drawer, S.CHAT_OPTION)
-                    if text_of(el).strip().lower() == answer.strip().lower()
-                ]
-                if options:
-                    driver.execute_script("arguments[0].click();", options[0])
-                    pause(1.0, 1.8)
+                # Chips / radios / checkboxes: answers may list several values
+                # ("Pune, Remote"), so click every matching option, then Save.
+                wanted = {v.strip().lower() for v in re.split(r"[,/|]", answer)}
+                picked = 0
+                for el in find_all(drawer, S.CHAT_OPTION):
+                    label = text_of(el).strip().lower()
+                    if not label or label == "save":
+                        continue
+                    if any(w and (w == label or w in label) for w in wanted):
+                        driver.execute_script("arguments[0].click();", el)
+                        picked += 1
+                if picked:
+                    if send is not None:
+                        driver.execute_script("arguments[0].click();", send)
+                    pause(1.2, 2.0)
                     continue
                 return ApplyResult(status="needs_review",
                                    reason=f"no input/option for: {question}",
@@ -260,8 +267,8 @@ class NaukriApplier:
             out.append(text)
         return out
 
-    def _answer(self, question: str) -> str | None:
-        """Never guess: saved answers first, then safe facts from the profile."""
+    def _answer(self, question: str, job: Job | None = None) -> str | None:
+        """Preset bank -> profile facts -> the shared AnswerEngine (LLM last)."""
         q = question.strip()
         if q in self.answers:
             return self.answers[q]
@@ -283,6 +290,18 @@ class NaukriApplier:
             return f"{profile.total_years:g} years"
         if "rate yourself" in low or "rating" in low:
             return profile.self_rating
+        # Last resort: the same answer engine the LinkedIn forms use. It only
+        # returns confident answers grounded in the profile, never guesses.
+        engine = getattr(self.ctx, "engine", None)
+        if engine is not None:
+            from ...domain.models import FormField
+            try:
+                found = engine.resolve(FormField(label=question, kind="text"), job)
+            except Exception:
+                log.debug("answer engine failed for %r", question, exc_info=True)
+                found = None
+            if found is not None and found.value:
+                return found.value
         return None
 
     def _upload_resume(self, drawer, resume_path: str) -> None:

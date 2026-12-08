@@ -54,10 +54,10 @@ class SearchSettings:
 
 @dataclass
 class LLMSettings:
-    provider: str = "none"            # none | gemini | openai   (openai = any OpenAI-compatible API)
-    model: str = "gemini-flash-latest"
-    base_url: str = "https://api.openai.com/v1"   # Groq/OpenRouter/Ollama also work here
-    api_key_env: str = "GEMINI_API_KEY"
+    provider: str = "openai"          # none | gemini | openai (openai = OpenAI-compatible)
+    model: str = "gemini-3-8-flash"
+    base_url: str = "https://coarena.ai/api/v1"   # free Coarena Model API
+    api_key_env: str = "COARENA_API_KEY"         # gitignored secret in .env
     min_confidence: float = 0.7
     timeout_s: int = 30
     max_retries: int = 2

@@ -12,5 +12,9 @@
   "Why are you looking for a change?": "Looking for better growth opportunities",
   "Are you currently employed?": "Yes",
   "Do you have experience with Python?": "Yes",
-  "What is your preferred job location?": "Pune or Remote"
+  "What is your preferred job location?": "Pune or Remote",
+  "Which of these locations are you willing to relocate to?": "Pune, Mumbai, Bengaluru, Remote",
+  "Which locations are you willing to relocate to?": "Pune, Mumbai, Bengaluru, Remote",
+  "LWD": "15 days from offer",
+  "Last working day": "15 days from offer"
 }

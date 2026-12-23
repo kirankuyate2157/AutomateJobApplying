@@ -63,6 +63,34 @@ class ContactExportTests(unittest.TestCase):
         future = export_contacts_csv(self.repo, self.settings, directory=self.root / "out",
                                      since="2099-01-01T00:00:00", today=TODAY)
         self.assertEqual(future.rows, 0)
+        # space-separated stamps are normalised the same way as ISO ones
+        future_space = export_contacts_csv(self.repo, self.settings, directory=self.root / "out",
+                                           since="2099-01-01 00:00", today=TODAY)
+        self.assertEqual(future_space.rows, 0)
+
+    def test_fresh_only_excludes_reseen_older_contacts(self):
+        # email was first seen on Dec 3 but scraped again today: it must NOT
+        # appear in a fresh-only export, while the normal --since does include it.
+        self.repo.conn.execute(
+            "UPDATE contacts SET first_seen='2026-12-03T08:00:00', "
+            "last_seen='2026-12-05T09:00:00' WHERE value='hr@acme.com'")
+        self.repo.conn.execute(
+            "UPDATE contacts SET first_seen='2026-12-05T10:00:00', "
+            "last_seen='2026-12-05T10:00:00' WHERE value IN ('+911234567890', "
+            "'https://example.com/job/1')")
+        self.repo.conn.commit()
+
+        normal = export_contacts_csv(self.repo, self.settings, directory=self.root / "out",
+                                     since="2026-12-05T00:00:00", today=TODAY)
+        self.assertEqual(normal.rows, 3)
+
+        fresh = export_contacts_csv(self.repo, self.settings, directory=self.root / "out",
+                                    since="2026-12-05T00:00:00", fresh_only=True, today=TODAY)
+        self.assertEqual(fresh.rows, 2)
+        with open(fresh.path, encoding="utf-8-sig", newline="") as fh:
+            values = {r["Value"] for r in csv.DictReader(fh)}
+        self.assertNotIn("hr@acme.com", values)
+        self.assertIn("+911234567890", values)
 
     def test_new_file_each_run(self):
         first = export_contacts_csv(self.repo, self.settings, directory=self.root / "out", today=TODAY)

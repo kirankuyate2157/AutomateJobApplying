@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import date
 
 from ...core.command import Command
 from ...core.context import AppContext
@@ -63,7 +64,9 @@ def _export_mail(ctx: AppContext, args: argparse.Namespace) -> int:
 
 
 def _export_contacts_cfg(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--since", default="", help="only contacts last seen at or after this time")
+    p.add_argument("--since", default="", help="only contacts at/after this time (default: today with --fresh-only)")
+    p.add_argument("--fresh-only", action="store_true",
+                   help="only brand-new contacts first seen at/after --since; deduplicated, no re-sightings")
     p.add_argument("--kinds", default="", help="comma-separated kinds, e.g. email,phone,link")
     p.add_argument("--limit", type=int, help="maximum contacts to export")
     p.add_argument("--dir", default="", help="override the output directory")
@@ -73,13 +76,16 @@ def _export_contacts_cfg(p: argparse.ArgumentParser) -> None:
 def _export_contacts(ctx: AppContext, args: argparse.Namespace) -> int:
     from ...reporting.contact_export import export_contacts_csv
 
+    since = args.since or (date.today().isoformat() if args.fresh_only else "")
     result = export_contacts_csv(
         ctx.repo, ctx.settings,
-        since=args.since, kinds=args.kinds, limit=args.limit,
+        since=since, kinds=args.kinds, limit=args.limit,
         dry_run=args.dry_run, directory=args.dir or None,
+        fresh_only=args.fresh_only,
     )
     verb = "would write" if result.dry_run else "wrote"
-    print(f"{verb} {result.path} ({result.rows} contacts)")
+    label = "fresh unique contacts" if args.fresh_only else "contacts"
+    print(f"{verb} {result.path} ({result.rows} {label})")
     return 0
 
 
